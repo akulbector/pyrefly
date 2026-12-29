@@ -294,6 +294,48 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
+    /// Split `members` of the enum `cls` into the members whose `_value_` may equal `value` and
+    /// the members whose `_value_` may differ from it. Builtin equality decides this only for
+    /// two `str`, `int`, `bytes` or `bool` literals, so any other member is in both lists.
+    /// Returns `None` if `cls` is not an enum, which happens for a stale class of a rebuilt
+    /// module.
+    pub(crate) fn split_enum_members_by_value(
+        &self,
+        cls: &ClassType,
+        members: SmallSet<Lit>,
+        value: &Type,
+    ) -> Option<(Vec<Type>, Vec<Type>)> {
+        let enum_metadata = self.get_enum_from_class(cls.class_object())?;
+        let mut equal = Vec::new();
+        let mut different = Vec::new();
+        for member in members {
+            let Lit::Enum(lit_enum) = &member else {
+                unreachable!("enum members must be represented as enum literals");
+            };
+            let member_value = self.enum_value_lookup_on_member(cls, lit_enum, &enum_metadata);
+            let is_equal = match (&member_value, value) {
+                (Type::Literal(a), Type::Literal(b)) => match (&a.value, &b.value) {
+                    (Lit::Str(a), Lit::Str(b)) => Some(a == b),
+                    (Lit::Int(a), Lit::Int(b)) => Some(a == b),
+                    (Lit::Bytes(a), Lit::Bytes(b)) => Some(a == b),
+                    (Lit::Bool(a), Lit::Bool(b)) => Some(a == b),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let member = member.to_implicit_type();
+            match is_equal {
+                Some(true) => equal.push(member),
+                Some(false) => different.push(member),
+                None => {
+                    equal.push(member.clone());
+                    different.push(member);
+                }
+            }
+        }
+        Some((equal, different))
+    }
+
     /// Prepare an enum value lookup argument for checking.
     /// Returns `Some(EnumLookupArg)` if the call is eligible for stock enum value lookup,
     /// having checked the argument and reported any diagnostic.

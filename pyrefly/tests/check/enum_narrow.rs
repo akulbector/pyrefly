@@ -90,8 +90,8 @@ def f(i: I) -> None:
         assert_type(i, Literal[I.TWO])
     if i != 2:
         assert_type(i, Literal[I.ONE])
-    if i not in (1, 2):
-        assert_type(i, I)
+    if i not in (1, 3):
+        assert_type(i, Literal[I.TWO])
     "#,
 );
 

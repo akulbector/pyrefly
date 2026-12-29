@@ -122,37 +122,78 @@ pub(crate) enum IntersectFallback {
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    // Get the union of all members of an enum, minus the specified member
-    fn subtract_enum_member(&self, instance: Instance, name: &Name) -> Type {
+    /// The members of the enum `cls`, if an instance of it can be narrowed to a union of them.
+    fn narrowable_enum_members(&self, cls: &Class) -> Option<SmallSet<Lit>> {
         if self
-            .get_class_fields(instance.class)
+            .get_class_fields(cls)
             .is_some_and(|f| f.len() > NARROW_ENUM_LIMIT)
         {
-            return instance.to_type(self.heap, self);
+            return None;
         }
         // The class is an enum unless it is a stale class of a module that was rebuilt (see
         // `get_class_fields`), which we leave unnarrowed.
-        if self.get_enum_from_class(instance.class).is_none() {
-            return instance.to_type(self.heap, self);
-        }
+        self.get_enum_from_class(cls)?;
         // Enums derived from enum.Flag cannot be treated as a union of their members
-        if self.has_superclass(instance.class, self.stdlib.enum_flag().class_object()) {
-            return instance.to_type(self.heap, self);
+        if self.has_superclass(cls, self.stdlib.enum_flag().class_object()) {
+            return None;
         }
-        self.unions(
-            self.get_enum_members(instance.class)
-                .into_iter()
-                .filter_map(|f| {
-                    if let Lit::Enum(lit_enum) = &f
-                        && &lit_enum.member == name
-                    {
-                        None
-                    } else {
-                        Some(f.to_implicit_type())
-                    }
-                })
-                .collect::<Vec<_>>(),
-        )
+        // An enum without members may create them dynamically.
+        let members = self.get_enum_members(cls);
+        if members.is_empty() {
+            None
+        } else {
+            Some(members)
+        }
+    }
+
+    // Get the union of all members of an enum, minus the specified member
+    fn subtract_enum_member(&self, instance: Instance, name: &Name) -> Type {
+        match self.narrowable_enum_members(instance.class) {
+            Some(members) => self.unions(
+                members
+                    .into_iter()
+                    .filter(|f| !matches!(f, Lit::Enum(lit_enum) if &lit_enum.member == name))
+                    .map(Lit::to_implicit_type)
+                    .collect(),
+            ),
+            None => instance.to_type(self.heap, self),
+        }
+    }
+
+    /// Split `ty`, an enum instance or member, into the members that may equal the literal
+    /// `right` and the members that may differ from it. The second part is `ty` itself if no
+    /// member is surely equal to `right`.
+    ///
+    /// Returns `None` unless the enum gets `__eq__` and `__ne__` from the class of `right`, as a
+    /// `StrEnum` gets them from `str`. Only then is a member equal to `right` exactly when its
+    /// value is.
+    fn split_enum_by_equality(&self, ty: &Type, right: &Type) -> Option<(Type, Type)> {
+        let (cls, members) = match ty {
+            Type::ClassType(cls) => (cls, self.narrowable_enum_members(cls.class_object())?),
+            Type::Literal(lit) if let Lit::Enum(lit_enum) = &lit.value => {
+                (&lit_enum.class, SmallSet::from_iter([lit.value.clone()]))
+            }
+            _ => return None,
+        };
+        let Type::Literal(_) = right else {
+            return None;
+        };
+        let right_cls = right.general_class_type(self)?;
+        let has_builtin_equality = [&dunder::EQ, &dunder::NE].into_iter().all(|method| {
+            self.get_class_member_with_defining_class(cls.class_object(), method)
+                .is_some_and(|member| &member.defining_class == right_cls.class_object())
+        });
+        if !has_builtin_equality {
+            return None;
+        }
+        let member_count = members.len();
+        let (equal, different) = self.split_enum_members_by_value(cls, members, right)?;
+        let different = if different.len() == member_count {
+            ty.clone()
+        } else {
+            self.unions(different)
+        };
+        Some((self.unions(equal), different))
     }
 
     /// Return the most specific disjoint base for a type per PEP 800.
@@ -334,41 +375,29 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.intersect_with_fallback(left, right, IntersectFallback::Never)
     }
 
-    fn narrow_enum_after_equality_match(&self, left: &Type, right: &Type) -> Option<Type> {
-        let Type::ClassType(class) = left else {
-            return None;
-        };
-        if !self.get_metadata_for_class(class.class_object()).is_enum() {
-            return None;
-        }
-        let mut matches = self
-            .get_enum_members(class.class_object())
-            .into_iter()
-            .filter(|lit| match lit {
-                Lit::Enum(lit_enum) => Self::literal_equal(&lit_enum.ty, right),
-                _ => false,
-            })
-            .map(Lit::to_implicit_type)
-            .collect::<Vec<_>>();
-        matches.sort();
-        matches.dedup();
-        if matches.is_empty() {
-            None
-        } else {
-            Some(self.unions(matches))
-        }
-    }
-
     /// Return the possible types of `left` after `left == right` evaluates to true.
     fn narrow_after_equality_match(&self, left: &Type, right: &Type) -> Type {
         let mut matches = Vec::new();
         self.map_over_union(left, |left| {
             self.map_over_union(right, |right| {
-                let narrowed = if self.equality_can_match_disjoint(left, right) {
-                    self.narrow_enum_after_equality_match(left, right)
-                        .unwrap_or_else(|| left.clone())
-                } else {
+                let narrowed = if !self.equality_can_match_disjoint(left, right) {
                     self.intersect(left, right)
+                } else if let Some((equal, _)) = self.split_enum_by_equality(left, right) {
+                    equal
+                } else if let Type::Literal(right_lit) = right
+                    && let Lit::Int(right_int) = &right_lit.value
+                    && (matches!(left, Type::ClassType(cls) if cls.is(KnownClass::Bool))
+                        || matches!(left, Type::Literal(lit) if matches!(lit.value, Lit::Bool(_))))
+                {
+                    // `False` and `True` are equal to the integers 0 and 1.
+                    match right_int.as_i64() {
+                        Some(n @ (0 | 1)) => {
+                            self.intersect(left, &Lit::Bool(n == 1).to_implicit_type())
+                        }
+                        _ => self.heap.mk_never(),
+                    }
+                } else {
+                    left.clone()
                 };
                 if !narrowed.is_never() {
                     matches.push(narrowed);
@@ -783,6 +812,30 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             (left, right) if let Some((instance, name)) = Self::enum_instance(left, right) => {
                 self.subtract_enum_member(instance, name)
+            }
+            _ => t.clone(),
+        })
+    }
+
+    /// Narrow a type by removing values equal to `right` (`!=` semantics). Only a literal `right`
+    /// removes anything: `x != int` does not exclude `type[int]`, because `x` may be a subclass of
+    /// `int`, which is not equal to `int`.
+    fn narrow_not_equal(&self, ty: &Type, right: &Type) -> Type {
+        self.narrow_members(ty, |t| match (t, right) {
+            (_, _) if Self::literal_equal(t, right) => self.heap.mk_never(),
+            (Type::ClassType(cls), Type::Literal(lit))
+                if cls.is(KnownClass::Bool)
+                    && let Lit::Bool(b) = &lit.value =>
+            {
+                Lit::Bool(!b).to_implicit_type()
+            }
+            (left, right) if let Some((instance, name)) = Self::enum_instance(left, right) => {
+                self.subtract_enum_member(instance, name)
+            }
+            (left, right)
+                if let Some((_, different)) = self.split_enum_by_equality(left, right) =>
+            {
+                different
             }
             _ => t.clone(),
         })
@@ -1720,6 +1773,35 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 _ => {}
             }
         }
+        // Enum members differ in `value` and `name`, so a narrow on either attribute of an enum
+        // instance applies to each member of the enum. The members are kept in an unsimplified
+        // union, since simplifying would turn them back into the enum instance.
+        if let FacetKind::Attribute(attr) = facet
+            && matches!(attr.as_str(), "value" | "name")
+        {
+            let mut members = Vec::new();
+            let mut expanded = false;
+            self.map_over_union(base, |t| match t {
+                Type::ClassType(cls)
+                    if let Some(enum_members) =
+                        self.narrowable_enum_members(cls.class_object()) =>
+                {
+                    expanded = true;
+                    members.extend(enum_members.into_iter().map(Lit::to_implicit_type));
+                }
+                _ => members.push(t.clone()),
+            });
+            if expanded {
+                return self.atomic_narrow_for_facet(
+                    &Type::union(members),
+                    facet,
+                    op,
+                    allow_never_collapse,
+                    range,
+                    errors,
+                );
+            }
+        }
         // Removes the members of `base` whose facet type `op` narrows to `Never`.
         let drop_members_with_never_facet = |errors: &ErrorCollector| {
             self.distribute_over_facet_members(base, &|t| {
@@ -2019,7 +2101,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     let Some(literal_types) = self.literal_membership_types(&exprs, errors) else {
                         return ty.clone();
                     };
-                    return self.intersect(ty, &self.unions(literal_types));
+                    return self.narrow_after_equality_match(ty, &self.unions(literal_types));
                 }
 
                 // Check if the right operand is a TypedDict.
@@ -2070,40 +2152,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // their argument is itself a literal container.
                 if let Some(exprs) = self.literal_membership_exprs(v, errors) {
                     // Class objects are accepted so that a mixed container like `(int, None)`
-                    // still narrows its other elements, but they are not subtracted below.
+                    // still narrows its other elements, but `narrow_not_equal` does not subtract
+                    // them.
                     let Some(literal_types) = self.literal_membership_types(&exprs, errors) else {
                         return ty.clone();
                     };
-                    return self.narrow_members(ty, |t| {
-                        let mut result = t.clone();
-                        for right in &literal_types {
-                            match (t, right) {
-                                (_, _) if Self::literal_equal(t, right) => {
-                                    result = self.heap.mk_never();
-                                }
-                                // We intentionally do NOT subtract class objects
-                                // (type[X]) here. `x not in (int, float)` does
-                                // not imply x is not type[int], because x could
-                                // be type[MyInt] (a subclass of int) which
-                                // satisfies type[int] but is not identity-equal
-                                // to `int` at runtime.
-                                (Type::ClassType(cls), Type::Literal(lit))
-                                    if cls.is(KnownClass::Bool)
-                                        && let Lit::Bool(b) = &lit.value =>
-                                {
-                                    result = Lit::Bool(!b).to_implicit_type();
-                                }
-                                (left, right)
-                                    if let Some((instance, name)) =
-                                        Self::enum_instance(left, right) =>
-                                {
-                                    result = self.subtract_enum_member(instance, name);
-                                }
-                                _ => {}
-                            }
-                        }
-                        result
-                    });
+                    // `x not in (a, b)` holds exactly when `x != a` and `x != b` hold.
+                    return literal_types
+                        .iter()
+                        .fold(ty.clone(), |ty, right| self.narrow_not_equal(&ty, right));
                 }
 
                 // Check if the right operand is a TypedDict.
@@ -2241,21 +2298,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             AtomicNarrowOp::NotEq(v) => {
                 let right = self.expr_infer(v, errors);
                 if Self::is_literal(&right) {
-                    self.narrow_members(ty, |t| match (t, &right) {
-                        (_, _) if Self::literal_equal(t, &right) => self.heap.mk_never(),
-                        (Type::ClassType(cls), Type::Literal(lit))
-                            if cls.is(KnownClass::Bool)
-                                && let Lit::Bool(b) = &lit.value =>
-                        {
-                            Lit::Bool(!b).to_implicit_type()
-                        }
-                        (left, right)
-                            if let Some((instance, name)) = Self::enum_instance(left, right) =>
-                        {
-                            self.subtract_enum_member(instance, name)
-                        }
-                        _ => t.clone(),
-                    })
+                    self.narrow_not_equal(ty, &right)
                 } else {
                     ty.clone()
                 }
