@@ -1991,6 +1991,29 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 );
                 self.intersect_with_fallback(ty, &element, IntersectFallback::Right)
             }
+            AtomicNarrowOp::UnpackedElement(narrow) => {
+                let source = self.get_idx(narrow.source);
+                let is_tuple = |member: &Type| match member {
+                    Type::Tuple(Tuple::Concrete(_)) => true,
+                    Type::ClassType(cls) => matches!(self.as_tuple(cls), Some(Tuple::Concrete(_))),
+                    _ => false,
+                };
+                // Narrowing one element of a single tuple selects nothing for the others.
+                let Type::Union(union) = source.ty() else {
+                    return ty.clone();
+                };
+                if !union.members.iter().all(is_tuple) {
+                    return ty.clone();
+                }
+                // The narrow of the other name reports its own errors.
+                let narrowed = self.narrow(source, &narrow.op, range, &self.error_swallower());
+                let element = self.get_facet_chain_type(
+                    &narrowed,
+                    &FacetChain::new(Vec1::new(FacetKind::Index(narrow.index))),
+                    range,
+                );
+                self.intersect_with_fallback(ty, &element, IntersectFallback::Right)
+            }
             AtomicNarrowOp::WalrusValue(value) => self.get_idx(*value).ty().clone(),
             AtomicNarrowOp::GuardedValue { guard, value } => {
                 if !self.is_stable_guard(self.get_idx(*guard).ty()) {

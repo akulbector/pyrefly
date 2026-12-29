@@ -39,6 +39,7 @@ use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::declaration::DeclarationKind;
 use pyrefly_types::declaration::DeclarationRow;
 use pyrefly_types::def_path::DefPath;
+use pyrefly_types::facet::UnresolvedFacetKind;
 use pyrefly_types::function::FuncDef;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::globals::ImplicitGlobal;
@@ -146,8 +147,11 @@ use crate::binding::expr::Usage;
 use crate::binding::function::LastPathExpr;
 use crate::binding::function::function_last_expressions;
 use crate::binding::metadata::BindingsMetadata;
+use crate::binding::narrow::AtomicNarrowOp;
 use crate::binding::narrow::NarrowOp;
 use crate::binding::narrow::NarrowOps;
+use crate::binding::narrow::NarrowingSubject;
+use crate::binding::narrow::UnpackedElementNarrow;
 use crate::binding::pytest::PytestBindingInfo;
 use crate::binding::pytest::is_pytest_fixture_function;
 use crate::binding::raises::Op;
@@ -702,6 +706,15 @@ struct DeferredBoundName {
     initialization: ReadInitialization,
 }
 
+/// The names that an unpacking binds to elements at known positions of its value.
+#[derive(Debug)]
+pub(crate) struct Unpacking {
+    /// The unpacked value.
+    pub(crate) source: Idx<Key>,
+    /// Each name, the key of its value, and the index of its element.
+    pub(crate) names: Vec<(Name, Idx<Key>, i64)>,
+}
+
 pub(crate) struct BindingsBuilder<'a> {
     /// The names the loops being bound mention (see `LoopMentions`).
     pub(crate) loop_mentions: LoopMentions,
@@ -775,6 +788,9 @@ pub(crate) struct BindingsBuilder<'a> {
     /// names, which a condition stored in the name can no longer narrow by their attributes (see
     /// `NarrowOps::without_stale_tests`).
     pub(crate) condition_writes: SmallMap<Idx<Key>, SmallSet<Name>>,
+    /// Each unpacking that binds more than one name to an element at a known position, by the
+    /// value of each of those names (see `BindingsBuilder::unpacked_element_narrows`).
+    pub(crate) unpackings: SmallMap<Idx<Key>, Arc<Unpacking>>,
     /// The targets of the walruses bound so far, in the order they were bound, from which an
     /// assignment takes those its value bound.
     pub(crate) walrus_targets: Vec<Name>,
@@ -1530,6 +1546,7 @@ impl Bindings {
             checked_reads: Vec::new(),
             bool_op_initializations: None,
             condition_writes: SmallMap::new(),
+            unpackings: SmallMap::new(),
             walrus_targets: Vec::new(),
             promoted_reads: SmallMap::new(),
             raise_join_starts: SmallMap::new(),
@@ -4465,8 +4482,9 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Bind `narrow_ops` in the current flow, then the narrows that the flow's clauses imply once
-    /// they apply, which read the narrowed values. Each round of implied narrows can imply more;
-    /// a name is narrowed at most once, so the rounds end.
+    /// they apply, which read the narrowed values. Each round also narrows the names unpacked
+    /// together with a name it narrows (see `unpacked_element_narrows`). Each round of implied
+    /// narrows can imply more; a name is narrowed at most once, so the rounds end.
     pub(crate) fn bind_narrow_ops(
         &mut self,
         narrow_ops: &NarrowOps,
@@ -4479,6 +4497,11 @@ impl<'a> BindingsBuilder<'a> {
         }
         let mut done = SmallSet::new();
         while !ops.0.is_empty() {
+            for (name, (op, range)) in self.unpacked_element_narrows(&ops).0 {
+                if !done.contains(&name) {
+                    ops.to_mut().and(name, op, range);
+                }
+            }
             for (name, (op, op_range)) in ops.0.iter_hashed() {
                 // Narrowing operations should not pin partial types, but they also
                 // should not permanently block pinning. Leave the first-use state
@@ -4494,6 +4517,56 @@ impl<'a> BindingsBuilder<'a> {
             }
             ops = Cow::Owned(self.scopes.implied_narrows(&ops, &done));
         }
+    }
+
+    /// The narrows that `narrow_ops` imply for the other names of an unpacking that bound a name
+    /// they narrow, where each of the names still has the value the unpacking bound it to. The
+    /// narrow of one element of a tuple narrows the tuple, and so its other elements.
+    fn unpacked_element_narrows(&self, narrow_ops: &NarrowOps) -> NarrowOps {
+        let mut narrows = NarrowOps::new();
+        if self.unpackings.is_empty() {
+            return narrows;
+        }
+        let value = |name: &Name| match self.scopes.binding_idx_for_name(name)?.0 {
+            FlowIdx::Key(idx) => Some(idx),
+            // The rest of the loop may assign the name.
+            FlowIdx::LoopHead(_) => None,
+        };
+        for (name, (op, range)) in narrow_ops.0.iter() {
+            if op.is_placeholder() {
+                continue;
+            }
+            let Some(idx) = value(name) else {
+                continue;
+            };
+            let Some(unpacking) = self.unpackings.get(&idx) else {
+                continue;
+            };
+            let (_, _, index) = unpacking
+                .names
+                .iter()
+                .find(|(_, value, _)| *value == idx)
+                .expect("an unpacking is recorded by the values of its names");
+            let op = op.for_subject(
+                &NarrowingSubject::Name(name.clone())
+                    .with_facet(UnresolvedFacetKind::Index(*index)),
+            );
+            for (other, other_idx, other_index) in &unpacking.names {
+                if *other_idx != idx && value(other) == Some(*other_idx) {
+                    let narrow = UnpackedElementNarrow {
+                        source: unpacking.source,
+                        index: *other_index,
+                        op: op.clone(),
+                    };
+                    narrows.and(
+                        other.clone(),
+                        NarrowOp::Atomic(None, AtomicNarrowOp::UnpackedElement(Box::new(narrow))),
+                        *range,
+                    );
+                }
+            }
+        }
+        narrows
     }
 
     /// Paths that merge into the same entry share its checkpoint and the links to the

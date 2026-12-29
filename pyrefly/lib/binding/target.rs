@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::sync::Arc;
+
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
@@ -52,6 +54,7 @@ use crate::binding::binding::TypeAliasParams;
 use crate::binding::binding::UnpackedPosition;
 use crate::binding::binding::UnpackedValue;
 use crate::binding::bindings::BindingsBuilder;
+use crate::binding::bindings::Unpacking;
 use crate::binding::expr::Evaluation;
 use crate::binding::expr::StaticUsage;
 use crate::binding::expr::TypeExpressionContext;
@@ -174,6 +177,7 @@ impl<'a> BindingsBuilder<'a> {
         let len = elts.len();
         let num_targets = if has_star { len - 1 } else { len };
         let in_class_body = self.scopes.in_class_body();
+        let mut names = Vec::new();
         for (i, target) in elts.enumerate() {
             let position = if !has_star {
                 UnpackedPosition::ExactIndex(i, num_targets)
@@ -189,6 +193,20 @@ impl<'a> BindingsBuilder<'a> {
             } else {
                 UnpackedPosition::Index(i, num_targets)
             };
+            // A name that is not starred holds the element at a known index.
+            let index = match position {
+                UnpackedPosition::ExactIndex(i, _) | UnpackedPosition::Index(i, _) => {
+                    Some(i as i64)
+                }
+                UnpackedPosition::ReverseIndex(i, _) => Some(-(i as i64)),
+                UnpackedPosition::Slice(..) => None,
+            };
+            let element = match &target {
+                Target::Owned(Expr::Name(name)) | Target::Borrowed(Expr::Name(name)) => {
+                    index.map(|index| (name.id.clone(), ShortIdentifier::expr_name(name), index))
+                }
+                _ => None,
+            };
             self.bind_target(
                 target,
                 Store::Binding(&|annotation| {
@@ -202,6 +220,20 @@ impl<'a> BindingsBuilder<'a> {
                     }))
                 }),
             );
+            if let Some((name, identifier, index)) = element
+                && let Some(idx) = self.promised_idx(&Key::Definition(identifier))
+            {
+                names.push((name, idx, index));
+            }
+        }
+        if names.len() > 1 {
+            let unpacking = Arc::new(Unpacking {
+                source: unpack_idx,
+                names,
+            });
+            for (_, idx, _) in &unpacking.names {
+                self.unpackings.insert(*idx, unpacking.clone());
+            }
         }
         let expect = if has_star {
             SizeExpectation::Ge(num_targets)

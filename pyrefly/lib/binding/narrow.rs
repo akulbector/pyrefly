@@ -122,6 +122,9 @@ pub(crate) enum AtomicNarrowOp {
     /// `MatchSubjectElement($S, 1)` narrows the original `b` to that case's `$S[1]` type.
     /// The binding index identifies the narrowed `$S` for the current case.
     MatchSubjectElement(Idx<Key>, usize),
+    /// Narrow a name to its element of the tuple it was unpacked from, given a narrow of another
+    /// element (see `UnpackedElementNarrow`).
+    UnpackedElement(Box<UnpackedElementNarrow>),
     /// The subject was just assigned by a walrus, and the key is that assignment's binding;
     /// narrows the subject to the assigned type. A walrus in a later operand of a boolean
     /// operation only runs when the earlier operands pass, so the flow merge after the
@@ -187,6 +190,18 @@ pub(crate) enum NarrowOp {
 pub(crate) struct JoinBranchNarrow {
     pub(crate) phi: Idx<Key>,
     pub(crate) branches: Box<[Idx<Key>]>,
+    pub(crate) op: NarrowOp,
+}
+
+/// A narrow of a name that an unpacking bound to the element `index` of the value `source`, which
+/// it bound together with another name. The other name's narrow, expressed as `op` on its element
+/// of `source`, narrows a union of tuples to the members it allows, and the name to its element of
+/// those members. The narrow applies only where both names still hold the values they were bound
+/// to, and only to a union of tuples, whose elements are the values that unpacking it binds.
+#[derive(Clone, Debug)]
+pub(crate) struct UnpackedElementNarrow {
+    pub(crate) source: Idx<Key>,
+    pub(crate) index: i64,
     pub(crate) op: NarrowOp,
 }
 
@@ -279,6 +294,13 @@ impl DisplayWith<Module> for AtomicNarrowOp {
             AtomicNarrowOp::MatchSubjectElement(subject, index) => {
                 write!(f, "MatchSubjectElement({subject:?}, {index})")
             }
+            AtomicNarrowOp::UnpackedElement(narrow) => write!(
+                f,
+                "UnpackedElement({:?}, {}, {})",
+                narrow.source,
+                narrow.index,
+                narrow.op.display_with(ctx)
+            ),
             AtomicNarrowOp::WalrusValue(value) => write!(f, "WalrusValue({value:?})"),
             AtomicNarrowOp::GuardedValue { guard, value } => {
                 write!(f, "GuardedValue({guard:?}, {value:?})")
@@ -438,6 +460,7 @@ impl AtomicNarrowOp {
             )),
             Self::Placeholder => None,
             Self::MatchSubjectElement(_, _) => None,
+            Self::UnpackedElement(_) => None,
             Self::WalrusValue(_) => None,
             Self::GuardedValue { .. } | Self::Implied { .. } => None,
             Self::ClassCoverageGate(_) | Self::ClassCoverageGateNeg(_) => None,
@@ -486,6 +509,15 @@ impl AtomicNarrowOp {
             // Element projections apply only within the current case.
             Self::MatchSubjectElement(_, _) => Self::Placeholder,
             Self::GuardedValue { .. } | Self::Implied { .. } => Self::Placeholder,
+            // The narrow holds where `op` holds of the other name, so its negation holds where
+            // `op` fails.
+            Self::UnpackedElement(narrow) => {
+                Self::UnpackedElement(Box::new(UnpackedElementNarrow {
+                    source: narrow.source,
+                    index: narrow.index,
+                    op: narrow.op.negate(),
+                }))
+            }
             // Whether the test passed or failed, an evaluated walrus has assigned its value.
             Self::WalrusValue(value) => Self::WalrusValue(*value),
             Self::ClassCoverageGate(ks) => Self::ClassCoverageGateNeg(ks.clone()),

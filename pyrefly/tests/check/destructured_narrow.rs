@@ -179,8 +179,9 @@ def f(
     p: tuple[Literal["a"], int] | tuple[Literal["b"], str],
     q: tuple[Literal["a"], str] | tuple[Literal["b"], int],
 ) -> None:
-    kind, payload = p
-    p = q
+    subject = p
+    kind, payload = subject
+    subject = q
     if kind == "a":
         assert_type(payload, int)
 "#,
@@ -195,5 +196,53 @@ def f(p: list[int] | list[str]) -> None:
     first, second = p
     if isinstance(first, int):
         assert_type(second, int | str)
+"#,
+);
+
+testcase!(
+    test_destructured_comprehension,
+    r#"
+from typing import Literal, assert_type
+def f(items: list[tuple[Literal["a"], int] | tuple[Literal["b"], str]]) -> None:
+    assert_type([payload for kind, payload in items if kind == "a"], list[int])
+"#,
+);
+
+testcase!(
+    test_destructured_stored_condition,
+    r#"
+from typing import Literal, assert_type
+def f(p: tuple[Literal["a"], int] | tuple[Literal["b"], str]) -> None:
+    kind, payload = p
+    is_a = kind == "a"
+    if is_a:
+        assert_type(payload, int)
+"#,
+);
+
+testcase!(
+    bug = "Only the names of one level of an unpacking narrow each other",
+    test_destructured_nested,
+    r#"
+from typing import Literal, assert_type
+def f(p: tuple[Literal["a"], tuple[int, int]] | tuple[Literal["b"], tuple[str, str]]) -> None:
+    kind, (x, y) = p
+    if kind == "a":
+        assert_type(x, int | str)
+"#,
+);
+
+// Inside a loop, a name read before the loop holds the value of the loop's head, which the rest
+// of the loop may assign, so the narrows of its siblings do not apply even where nothing does.
+testcase!(
+    bug = "Names unpacked before a loop do not narrow each other in the loop",
+    test_destructured_while_loop,
+    r#"
+from typing import Literal, assert_type
+def f(p: tuple[Literal["a"], int] | tuple[Literal["b"], str], flag: bool) -> None:
+    kind, payload = p
+    while flag:
+        if kind == "a":
+            assert_type(payload, int | str)
 "#,
 );
