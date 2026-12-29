@@ -835,3 +835,73 @@ assert_type(ident((1, "b")), tuple[int, str])
 assert_type(first((1, 2), (3, 4)), tuple[int, int])
 "#,
 );
+
+testcase!(
+    test_str_and_int_enum_members_are_assignable_to_their_values,
+    r#"
+from enum import Enum, IntEnum, StrEnum
+from typing import Literal
+
+class S(StrEnum):
+    A = "a"
+    B = "b"
+
+class I(IntEnum):
+    ONE = 1
+    TWO = 2
+
+class Mixed(str, Enum):
+    X = "x"
+
+def takes_ab(x: Literal["a", "b"]) -> None: ...
+def takes_a(x: Literal["a"]) -> None: ...
+def takes_12(x: Literal[1, 2]) -> None: ...
+
+def f(s: S, i: I) -> None:
+    a: Literal["a"] = S.A
+    one: Literal[1] = I.ONE
+    x: Literal["x"] = Mixed.X
+    takes_ab(S.B)
+    takes_ab(s)
+    takes_12(i)
+    takes_a(S.B)  # E: not assignable
+    takes_a(s)  # E: not assignable
+    "#,
+);
+
+testcase!(
+    test_literal_values_are_not_assignable_to_str_enum,
+    r#"
+from enum import StrEnum
+
+class S(StrEnum):
+    A = "a"
+
+s: S = "a"  # E: not assignable
+"#,
+);
+
+// A plain `Enum` member is not an instance of its value's type, and an enum with its own
+// `__new__` may store a different value than the one assigned.
+testcase!(
+    test_other_enum_members_are_not_assignable_to_their_values,
+    r#"
+from enum import Enum
+from typing import Literal
+
+class Plain(Enum):
+    A = "a"
+
+class Custom(str, Enum):
+    def __new__(cls, value: str) -> "Custom":
+        obj = str.__new__(cls, value.upper())
+        obj._value_ = value
+        return obj
+    A = "a"
+
+def f(p: Plain) -> None:
+    a: Literal["a"] = Plain.A  # E: not assignable
+    b: Literal["a"] = p  # E: not assignable
+    c: Literal["a"] = Custom.A  # E: not assignable
+"#,
+);
