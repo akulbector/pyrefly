@@ -3590,7 +3590,7 @@ testcase!(
     test_positive_equality_preserves_compatible_disjoint_types,
     r#"
 from enum import IntEnum
-from typing import Literal, NewType, assert_type
+from typing import Literal, Never, NewType, assert_type
 
 UserId = NewType("UserId", str)
 
@@ -3606,7 +3606,9 @@ def test_numeric(x: float | None) -> None:
 
 def test_bool(x: bool | None) -> None:
     if x == 1:
-        assert_type(x, bool)
+        assert_type(x, Literal[True])
+    if x == 2:
+        assert_type(x, Never)
 
 def test_incompatible_groups(x: Literal["x"] | int) -> None:
     if x == 1:
@@ -3794,7 +3796,8 @@ def test(x: Literal["foo", 1] | Color | bool | None, y: object, z: Literal["f", 
     else:
         assert_type(x, Literal["foo", Color.BLUE, Color.GREEN, False] | None)
     if x in [1, 2, 3, 4]:
-        assert_type(x, Literal[1])
+        # `True == 1`, so `x` may be `True`.
+        assert_type(x, Literal[1, True])
     if x in [2, 3, 4]:
         assert_type(x, Never)
     if x in [y, 1]:

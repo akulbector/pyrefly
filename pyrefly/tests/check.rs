@@ -34,6 +34,7 @@ mod test {
     mod descriptors;
     mod dict;
     mod docstring_param_types;
+    mod enum_narrow;
     mod explicit_any;
     mod flow_branching;
     mod generic_basic;

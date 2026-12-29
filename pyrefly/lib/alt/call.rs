@@ -1776,33 +1776,47 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .tparams()
                 .iter()
                 .any(|q| q.kind() == QuantifiedKind::IntVar);
-        self.construct_with_hint(
-            cls.targs(),
-            &args,
-            &keywords,
-            hint,
-            distribute_without_hint,
-            |solver, args, keywords, hint| {
-                solver.construct_class_inner(
-                    cls.clone(),
-                    constructor_kind,
-                    args,
-                    keywords,
-                    arguments_range,
-                    callee_range,
-                    context,
-                    hint,
-                )
-            },
-        )
-        .take(
-            arguments_range,
-            errors,
-            arg_errors,
-            return_errors,
-            context,
-            self,
-        )
+        let ty = self
+            .construct_with_hint(
+                cls.targs(),
+                &args,
+                &keywords,
+                hint,
+                distribute_without_hint,
+                |solver, args, keywords, hint| {
+                    solver.construct_class_inner(
+                        cls.clone(),
+                        constructor_kind,
+                        args,
+                        keywords,
+                        arguments_range,
+                        callee_range,
+                        context,
+                        hint,
+                    )
+                },
+            )
+            .take(
+                arguments_range,
+                errors,
+                arg_errors,
+                return_errors,
+                context,
+                self,
+            );
+        // `EnumMeta.__call__` returns the member whose value equals the argument, so if only one
+        // member's value can equal it, the call returns that member.
+        if let Some(arg) = &enum_lookup
+            && let Some((equal, _)) = self.split_enum_members_by_value(
+                &cls,
+                self.get_enum_members(cls.class_object()),
+                &arg.ty,
+            )
+            && let Ok([member]) = <[Type; 1]>::try_from(equal)
+        {
+            return member;
+        }
+        ty
     }
 
     fn construct_class_inner(
