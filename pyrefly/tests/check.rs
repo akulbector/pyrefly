@@ -62,6 +62,7 @@ mod test {
     mod recursive_alias;
     mod redundant_cast;
     mod regular_nested_list;
+    mod relational_narrow;
     mod returns;
     mod scope;
     mod self_cls_default;
