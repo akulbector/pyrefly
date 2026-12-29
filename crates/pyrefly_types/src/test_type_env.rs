@@ -92,6 +92,7 @@ pub fn test_decl(module: ModuleKey, name: &str) -> TParamDecl {
         restriction_kind: RestrictionKind::Unrestricted,
         has_default: false,
         has_variance: false,
+        preserves_literals: false,
     }
 }
 
@@ -343,6 +344,7 @@ impl TestTypeEnv {
             restriction_kind,
             has_default,
             has_variance: false,
+            preserves_literals: false,
         };
         let decl = TParamDecl {
             module: test_module_key(TYPE_PARAM_MODULE),
@@ -351,6 +353,7 @@ impl TestTypeEnv {
             restriction_kind,
             has_default,
             has_variance: false,
+            preserves_literals: false,
         };
         let index = self.type_params.push((restriction, default));
         self.type_param_indices.borrow_mut().insert(decl.id, index);
@@ -504,6 +507,7 @@ impl TestTypeEnv {
             restriction_kind: RestrictionKind::Unrestricted,
             has_default: false,
             has_variance: false,
+            preserves_literals: false,
         };
         TParamDecl {
             id: self.define_declaration(qname.clone(), declaration_kind),

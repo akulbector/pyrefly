@@ -85,12 +85,13 @@ impl DeclarationRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclarationKind {
     /// A type parameter of the given kind, the kind of restriction that the declaration writes,
-    /// and whether it writes a default and a variance.
+    /// whether it writes a default and a variance, and whether it keeps literal types.
     TypeParameter {
         kind: QuantifiedKind,
         restriction_kind: RestrictionKind,
         has_default: bool,
         has_variance: bool,
+        preserves_literals: bool,
     },
     Sentinel,
 }

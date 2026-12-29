@@ -4638,7 +4638,14 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 answer
             }
         } else {
-            let t1_p = t1.clone().promote(self.type_order.stdlib());
+            // A `Const` parameter keeps literal types. Promotion widens only implicit literals,
+            // so making them explicit keeps them while still dropping flow-only narrowing.
+            let t1_p = if q.preserves_literals() {
+                t1.clone().with_literal_style(LitStyle::Explicit)
+            } else {
+                t1.clone()
+            }
+            .promote(self.type_order.stdlib());
             if let Some(upper_bound) = upper_bound {
                 // Don't promote literals if doing so would violate a literal upper bound.
                 if self.is_subset_eq(&t1_p, upper_bound).is_ok() {

@@ -802,7 +802,7 @@ def ints[T: Const[int]](x: T) -> T:
     return x
 
 assert_type(ints(3), Literal[3])
-ints("x")  # E: `str` is not assignable to upper bound `int` of type variable `T`
+ints("x")  # E: `Literal['x']` is not assignable to upper bound `int` of type variable `T`
 
 L = TypeVar("L", bound=Const)
 S = TypeVar("S", bound=Const[str])
@@ -815,7 +815,7 @@ def legacy_str(x: S) -> S:
 
 assert_type(legacy(1), Literal[1])
 assert_type(legacy_str("a"), Literal["a"])
-legacy_str(1)  # E: `int` is not assignable to upper bound `str` of type variable `S`
+legacy_str(1)  # E: `Literal[1]` is not assignable to upper bound `str` of type variable `S`
 "#,
 );
 

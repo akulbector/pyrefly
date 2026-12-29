@@ -58,7 +58,9 @@ use crate::types::Type;
 /// and a type can refer to declarations in a file that its own module name does not resolve to.
 /// It also records the kind of type parameter it declares, the kind of restriction it writes, and
 /// whether it writes a default and a variance, so that a declaration without them needs no lookup,
-/// and the shape-extension kinds of restriction need none either.
+/// and the shape-extension kinds of restriction need none either. `preserves_literals` records a
+/// `pyrefly_extensions.Const` marker on the bound: solving the parameter keeps the literal types
+/// of its arguments instead of promoting them.
 #[derive(Debug, Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TParamDecl {
     pub module: ModuleKey,
@@ -67,6 +69,7 @@ pub struct TParamDecl {
     pub restriction_kind: RestrictionKind,
     pub has_default: bool,
     pub has_variance: bool,
+    pub preserves_literals: bool,
 }
 
 impl TypeEq for TParamDecl {}
@@ -701,6 +704,23 @@ impl Quantified {
             RestrictionKind::Flag | RestrictionKind::Index | RestrictionKind::NamedInts => {
                 self.restriction(env).uses_direct_value_source()
             }
+        }
+    }
+
+    /// Whether solving this type parameter keeps the literal types of its arguments, which needs
+    /// no lookup.
+    pub fn preserves_literals(&self) -> bool {
+        match &self.identity().origin {
+            QuantifiedOrigin::Pep695(decl)
+            | QuantifiedOrigin::ScopedLegacy(decl)
+            | QuantifiedOrigin::InferredLegacy(decl) => decl.preserves_literals,
+            QuantifiedOrigin::ShapeDeclaration { .. }
+            | QuantifiedOrigin::SelfOf
+            | QuantifiedOrigin::UnboundMethodSelf
+            | QuantifiedOrigin::MethodReceiver
+            | QuantifiedOrigin::Synthetic
+            | QuantifiedOrigin::MapIntTuplesParameter
+            | QuantifiedOrigin::NormalizedMapIntTuplesParameter => false,
         }
     }
 

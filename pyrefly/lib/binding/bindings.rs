@@ -4312,11 +4312,32 @@ impl<'a> BindingsBuilder<'a> {
                 StaticUsage::TypeExpression(TypeExpressionContext::Other),
                 Evaluation::Postponed,
             );
+            let mut preserves_literals = false;
             let kind = match x {
                 TypeParam::TypeVar(tv) => {
                     let mut kind = QuantifiedKind::TypeVar;
-                    if let Some(bound_expr) = &mut tv.bound {
-                        if let Expr::Tuple(tuple) = &mut **bound_expr {
+                    // `Const` and `Const[B]` keep literal types when the parameter is solved. The
+                    // bound is `B`, or none for a bare `Const`.
+                    let bound_expr = match tv.bound.as_deref_mut() {
+                        Some(marker)
+                            if self.as_special_export(marker) == Some(SpecialExport::Const) =>
+                        {
+                            self.ensure_expr(marker, &mut usage);
+                            preserves_literals = true;
+                            None
+                        }
+                        Some(Expr::Subscript(subscript))
+                            if self.as_special_export(&subscript.value)
+                                == Some(SpecialExport::Const) =>
+                        {
+                            self.ensure_expr(&mut subscript.value, &mut usage);
+                            preserves_literals = true;
+                            Some(&mut *subscript.slice)
+                        }
+                        bound_expr => bound_expr,
+                    };
+                    if let Some(bound_expr) = bound_expr {
+                        if let Expr::Tuple(tuple) = &mut *bound_expr {
                             let mut invalid_intvar_constraint = false;
                             let mut constraint_exprs = Vec::new();
                             for constraint in &mut tuple.elts {
@@ -4390,6 +4411,7 @@ impl<'a> BindingsBuilder<'a> {
                 restriction_kind,
                 has_default,
                 has_variance: false,
+                preserves_literals,
             };
             let decl = TParamDecl {
                 module: self.module_info.key(),
@@ -4398,6 +4420,7 @@ impl<'a> BindingsBuilder<'a> {
                 restriction_kind,
                 has_default,
                 has_variance: false,
+                preserves_literals,
             };
             let restriction = decl.restriction_kind.is_restricted().then(|| {
                 self.insert_binding(

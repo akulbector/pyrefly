@@ -50,6 +50,9 @@ special_exports! {
     IntVar => ("shape_extensions", "IntVar"),
     Flag => ("shape_extensions", "Flag"),
     Index => ("shape_extensions", "Index"),
+    /// A type parameter bound that keeps the literal types of the arguments the parameter is
+    /// solved from.
+    Const => ("pyrefly_extensions", "Const"),
     ParamSpec => ("typing" | "typing_extensions", "ParamSpec"),
     TypeVarTuple => ("typing" | "typing_extensions", "TypeVarTuple"),
     Annotated => ("typing" | "typing_extensions", "Annotated"),

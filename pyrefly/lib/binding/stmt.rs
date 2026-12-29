@@ -1181,6 +1181,29 @@ impl<'a> BindingsBuilder<'a> {
         call: &ExprCall,
         kind: QuantifiedKind,
     ) -> TParamDecl {
+        // `bound=Const` and `bound=Const[B]` keep literal types when the variable is solved. The
+        // rest of the declaration is read from a copy of the call whose bound is `B`, or that has
+        // no bound for a bare `Const`.
+        let mut call = call.clone();
+        let mut preserves_literals = false;
+        call.arguments.keywords.retain_mut(|kw| {
+            if kw.arg.as_ref().is_none_or(|arg| arg.id != "bound") {
+                return true;
+            }
+            if self.as_special_export(&kw.value) == Some(SpecialExport::Const) {
+                preserves_literals = true;
+                return false;
+            }
+            if let Expr::Subscript(subscript) = &kw.value
+                && self.as_special_export(&subscript.value) == Some(SpecialExport::Const)
+            {
+                preserves_literals = true;
+                let bound = (*subscript.slice).clone();
+                kw.value = bound;
+            }
+            true
+        });
+        let call = &call;
         let has_keyword = |id: &str| {
             call.arguments
                 .keywords
@@ -1208,6 +1231,7 @@ impl<'a> BindingsBuilder<'a> {
             restriction_kind,
             has_default,
             has_variance,
+            preserves_literals,
         };
         let decl = TParamDecl {
             module: self.module_info.key(),
@@ -1216,6 +1240,7 @@ impl<'a> BindingsBuilder<'a> {
             restriction_kind,
             has_default,
             has_variance,
+            preserves_literals,
         };
         if has_variance {
             self.insert_binding(
