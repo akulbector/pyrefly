@@ -88,6 +88,7 @@ mod test {
     mod type_variable_scope;
     mod typeform;
     mod typing_self;
+    mod unannotated_inference;
     mod unhashable;
     mod union_unpack;
     mod unittest_mock_patch;
