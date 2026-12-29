@@ -32,6 +32,7 @@ mod test {
     mod decorators;
     mod delayed_inference;
     mod descriptors;
+    mod destructured_narrow;
     mod dict;
     mod docstring_param_types;
     mod enum_narrow;
