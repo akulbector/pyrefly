@@ -7,7 +7,8 @@
 
 //! Resolves a `ConfigFile` for project roots that have no `pyrefly.toml`
 //! / `[tool.pyrefly]` section. Auto-detects nearby mypy/pyright configs
-//! and migrates them in memory, or falls back to the basic preset.
+//! and migrates them in memory, or falls back to the basic preset with
+//! Pyrefly's default type inference.
 
 use std::path::Path;
 
@@ -28,7 +29,7 @@ use crate::migration::run::find_and_migrate_in_memory;
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum UnconfiguredOverride {
     /// Auto-detect from nearby mypy/pyright config; otherwise fall back to
-    /// the basic preset.
+    /// the basic preset's error severities with default type inference.
     #[default]
     Auto,
     /// Force `Off`.
@@ -85,7 +86,7 @@ impl From<Option<Preset>> for UnconfiguredOverride {
 ///   preset (`Legacy` for mypy, `None`/Default for pyright); we just
 ///   stamp the matching `synthesized_preset_reason` on it.
 /// - If nothing is found, falls back to `Preset::Basic` /
-///   `NoNearbyConfig`.
+///   `NoNearbyConfig`, with the inference settings of `Preset::Default`.
 /// - If migration fails (malformed config), logs at debug and falls back
 ///   to `Basic` / `NoNearbyConfig`. A broken nearby mypy.ini must not
 ///   prevent Pyrefly from running.
@@ -124,10 +125,18 @@ pub fn resolve_unconfigured_config(start: &Path, over: UnconfiguredOverride) -> 
     }
 }
 
+/// The basic preset's error severities with the default preset's type
+/// inference. The inference settings are set explicitly so that they take
+/// precedence over the values that `Preset::Basic` would otherwise apply.
 fn basic_fallback() -> ConfigFile {
+    let defaults = ConfigBase::builtin_defaults();
     ConfigFile {
         root: ConfigBase {
             preset: Some(Preset::Basic),
+            check_unannotated_defs: defaults.check_unannotated_defs,
+            infer_return_types: defaults.infer_return_types,
+            infer_with_first_use: defaults.infer_with_first_use,
+            class_decorator_behavior: defaults.class_decorator_behavior,
             ..Default::default()
         },
         project_includes: ConfigFile::default_project_includes(),
@@ -141,6 +150,7 @@ mod tests {
     use pyrefly_util::fs_anyhow;
 
     use super::*;
+    use crate::base::InferReturnTypes;
     use crate::migration::run::MigratedConfigSource;
     use crate::migration::run::MigratedFromKind;
 
@@ -191,6 +201,10 @@ mod tests {
             cfg.synthesized_preset_reason,
             Some(SynthesizedPresetReason::NoNearbyConfig)
         );
+        // The fallback keeps the default preset's inference.
+        assert_eq!(cfg.root.check_unannotated_defs, Some(true));
+        assert_eq!(cfg.root.infer_return_types, Some(InferReturnTypes::Checked));
+        assert_eq!(cfg.root.infer_with_first_use, Some(true));
         // Pin the default-globs backfill: Pyrefly must still discover
         // project files even when no nearby config supplies them.
         assert!(!cfg.project_includes.is_empty());

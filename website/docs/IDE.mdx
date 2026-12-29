@@ -120,7 +120,7 @@ The following configuration options are IDE-specific and exposed as VSCode setti
 
 Controls how Pyrefly configures files not covered by a `pyrefly.toml` or `[tool.pyrefly]` section. Those configurations always take precedence over this setting. `auto` is a configuration-selection mode, not a preset.
 
-- `auto` (default): searches for a nearby `mypy.ini` / `pyrightconfig.json` (or `[tool.mypy]` / `[tool.pyright]` in `pyproject.toml`) and migrates its settings in memory. If no migratable configuration is found, or migration fails, Pyrefly uses the `basic` preset. Nothing is written to disk.
+- `auto` (default): searches for a nearby `mypy.ini` / `pyrightconfig.json` (or `[tool.mypy]` / `[tool.pyright]` in `pyproject.toml`) and migrates its settings in memory. If no migratable configuration is found, or migration fails, Pyrefly uses the `basic` preset's errors with default type inference (see [Unconfigured projects](./configuration.mdx#unconfigured-projects)). Nothing is written to disk.
 - `off`: silences every error kind. Useful for editor users who only want IDE features (hover, go-to-def) without diagnostics.
 - `basic`: minimal checking. Only high-confidence errors fire; everything else is silenced.
 - `legacy`: looser preset for codebases migrating from mypy. Unlike `auto`, this is just the bare preset with no migration of any nearby mypy/pyright config.
