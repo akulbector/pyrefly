@@ -49,6 +49,7 @@ mod test {
     mod literal;
     mod map_int_tuples;
     mod map_int_tuples_evaluation;
+    mod membership_narrow;
     mod named_ints;
     mod named_tuple;
     mod natural;
