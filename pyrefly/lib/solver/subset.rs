@@ -3155,6 +3155,18 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     all(members.iter(), |m| {
                         self.is_subset_eq(&Type::type_of(m.clone()), want)
                     })
+                } else if let Type::ClassType(cls) = l
+                    && u_union
+                        .members
+                        .iter()
+                        .any(|u| matches!(u, Type::Literal(_)))
+                    && let Some(members) = self
+                        .type_order
+                        .literal_compatible_enum_members(cls.class_object())
+                {
+                    // An enum is the union of its members, and each may match a different member
+                    // of the union.
+                    all(members.iter(), |member| self.is_subset_eq(member, want))
                 } else {
                     Err(error.unwrap_or(SubsetError::Other))
                 }
@@ -3859,6 +3871,24 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                         .enum_literal_covers_class(got_cls.class_object(), &enum_lit.member) =>
             {
                 Ok(())
+            }
+            (Type::ClassType(got_cls), Type::Literal(_))
+                if let Some(members) = self
+                    .type_order
+                    .literal_compatible_enum_members(got_cls.class_object()) =>
+            {
+                all(members.iter(), |member| self.is_subset_eq(member, want))
+            }
+            // A member of an enum that mixes in `str` or `int` may equal its value.
+            (Type::Literal(l_lit), Type::Literal(u_lit))
+                if let Lit::Enum(enum_lit) = &l_lit.value
+                    && matches!(u_lit.value, Lit::Str(_) | Lit::Int(_)) =>
+            {
+                ok_or(
+                    self.type_order.enum_member_literal_value(enum_lit).as_ref()
+                        == Some(&u_lit.value),
+                    SubsetError::Other,
+                )
             }
             (Type::Literal(l_lit), Type::Literal(u_lit)) => {
                 ok_or(l_lit.value == u_lit.value, SubsetError::Other)

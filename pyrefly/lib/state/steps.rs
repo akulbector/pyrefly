@@ -75,6 +75,7 @@ pub(crate) struct StepSettings {
     legacy_generator_send_type: bool,
     treat_all_caps_as_final: bool,
     infer_param_types_from_docstring: bool,
+    enum_member_literal_compat: bool,
     reveal_type_qualified_names: bool,
     recursion_limit_config: Option<RecursionLimitConfig>,
     /// Whether to look for overlapping overloads. Only a module whose errors are computed needs it.
@@ -95,6 +96,7 @@ impl StepSettings {
             legacy_generator_send_type: config.legacy_generator_send_type(path),
             treat_all_caps_as_final: config.treat_all_caps_as_final(path),
             infer_param_types_from_docstring: config.infer_param_types_from_docstring(path),
+            enum_member_literal_compat: config.enum_member_literal_compat(path),
             reveal_type_qualified_names: config.reveal_type_qualified_names,
             recursion_limit_config: config.recursion_limit_config(),
             overload_check_required: require.compute_errors()
@@ -748,6 +750,7 @@ impl Step {
             strict_partial_subtyping: ctx.settings.strict_partial_subtyping,
             legacy_overload_expansion: ctx.settings.legacy_overload_expansion,
             legacy_generator_send_type: ctx.settings.legacy_generator_send_type,
+            enum_member_literal_compat: ctx.settings.enum_member_literal_compat,
             reveal_type_qualified_names: ctx.settings.reveal_type_qualified_names,
         });
         let enable_index = ctx.require.keep_index();

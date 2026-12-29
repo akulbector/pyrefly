@@ -548,7 +548,7 @@ fn test_use_shape_comments_and_stubs_config_reload() {
 
 /// Settings that decide what the steps of a module compute: each with two values, the source of a
 /// module, and how many errors the module has with each value.
-const STEP_SETTINGS: [(&str, [(&str, usize); 2], &str); 5] = [
+const STEP_SETTINGS: [(&str, [(&str, usize); 2], &str); 6] = [
     (
         "check-unannotated-defs",
         [("true", 1), ("false", 0)],
@@ -568,6 +568,14 @@ const STEP_SETTINGS: [(&str, [(&str, usize); 2], &str); 5] = [
         "treat-all-caps-as-final",
         [("true", 1), ("false", 0)],
         "FOO = 1\nFOO = 2\n",
+    ),
+    (
+        "enum-member-literal-compat",
+        [("true", 0), ("false", 1)],
+        "from enum import StrEnum\n\
+         from typing import Literal\n\
+         class S(StrEnum):\n    A = 'a'\n\
+         x: Literal['a'] = S.A\n",
     ),
     // An ignored error is not looked for, so the module has none to show once it is enabled.
     (

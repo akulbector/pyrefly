@@ -881,12 +881,13 @@ s: S = "a"  # E: not assignable
 "#,
 );
 
-// A plain `Enum` member is not an instance of its value's type, and an enum with its own
-// `__new__` may store a different value than the one assigned.
+// A plain `Enum` member is not an instance of its value's type, an enum with its own
+// `__new__` may store a different value than the one assigned, and an enum without members
+// may be subclassed.
 testcase!(
     test_other_enum_members_are_not_assignable_to_their_values,
     r#"
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Literal
 
 class Plain(Enum):
@@ -903,5 +904,25 @@ def f(p: Plain) -> None:
     a: Literal["a"] = Plain.A  # E: not assignable
     b: Literal["a"] = p  # E: not assignable
     c: Literal["a"] = Custom.A  # E: not assignable
+
+class NoMembers(StrEnum):
+    pass
+
+def g(n: NoMembers) -> None:
+    a: Literal["a"] = n  # E: not assignable
+"#,
+);
+
+testcase!(
+    test_enum_member_literal_compat_disabled,
+    TestEnv::new().disable_enum_member_literal_compat(),
+    r#"
+from enum import StrEnum
+from typing import Literal
+
+class S(StrEnum):
+    A = "a"
+
+a: Literal["a"] = S.A  # E: not assignable
 "#,
 );

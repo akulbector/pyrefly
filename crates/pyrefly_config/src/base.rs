@@ -425,6 +425,11 @@ pub struct ConfigBase {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub infer_param_types_from_docstring: Option<bool>,
 
+    /// Whether a member of an enum that mixes in `str` or `int` (such as a `StrEnum` or
+    /// `IntEnum`) is assignable to the literal type of its value. On by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enum_member_literal_compat: Option<bool>,
+
     /// Any unknown config items
     #[serde(flatten)]
     pub(crate) extras: ExtraConfigs,
@@ -469,6 +474,7 @@ impl ConfigBase {
             legacy_overload_expansion: Some(false),
             treat_all_caps_as_final: Some(false),
             infer_param_types_from_docstring: Some(false),
+            enum_member_literal_compat: Some(true),
             type_ignore_unknown_tag_behavior: Some(TypeIgnoreUnknownTagBehavior::Suppress),
             ..Default::default()
         }
@@ -502,6 +508,7 @@ impl ConfigBase {
             legacy_overload_expansion,
             treat_all_caps_as_final,
             infer_param_types_from_docstring,
+            enum_member_literal_compat,
             extras: _,
         } = other;
         macro_rules! fill {
@@ -536,6 +543,7 @@ impl ConfigBase {
             legacy_overload_expansion,
             treat_all_caps_as_final,
             infer_param_types_from_docstring,
+            enum_member_literal_compat,
         );
     }
 

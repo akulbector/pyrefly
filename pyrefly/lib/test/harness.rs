@@ -179,6 +179,7 @@ pub struct TestEnv {
     legacy_generator_send_type: bool,
     treat_all_caps_as_final: bool,
     infer_param_types_from_docstring: bool,
+    enum_member_literal_compat: bool,
     use_shape_comments_and_stubs: bool,
     reveal_type_qualified_names: bool,
     type_ignore_unknown_tag_behavior: TypeIgnoreUnknownTagBehavior,
@@ -280,6 +281,7 @@ impl TestEnv {
             legacy_generator_send_type: false,
             treat_all_caps_as_final: false,
             infer_param_types_from_docstring: false,
+            enum_member_literal_compat: true,
             use_shape_comments_and_stubs: true,
             reveal_type_qualified_names: false,
             type_ignore_unknown_tag_behavior: TypeIgnoreUnknownTagBehavior::Suppress,
@@ -654,6 +656,11 @@ impl TestEnv {
         self
     }
 
+    pub fn disable_enum_member_literal_compat(mut self) -> Self {
+        self.enum_member_literal_compat = false;
+        self
+    }
+
     pub fn disable_use_shape_comments_and_stubs(mut self) -> Self {
         self.use_shape_comments_and_stubs = false;
         self
@@ -913,6 +920,7 @@ impl TestEnv {
         config.root.legacy_generator_send_type = Some(self.legacy_generator_send_type);
         config.root.treat_all_caps_as_final = Some(self.treat_all_caps_as_final);
         config.root.infer_param_types_from_docstring = Some(self.infer_param_types_from_docstring);
+        config.root.enum_member_literal_compat = Some(self.enum_member_literal_compat);
         config.use_shape_comments_and_stubs = Some(self.use_shape_comments_and_stubs);
         config.reveal_type_qualified_names = self.reveal_type_qualified_names;
         if !self.replace_imports_with_any.is_empty() {

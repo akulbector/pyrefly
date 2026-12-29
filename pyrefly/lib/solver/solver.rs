@@ -580,6 +580,7 @@ pub(crate) struct SolverConfig {
     pub(crate) strict_partial_subtyping: bool,
     pub(crate) legacy_overload_expansion: bool,
     pub(crate) legacy_generator_send_type: bool,
+    pub(crate) enum_member_literal_compat: bool,
     pub(crate) reveal_type_qualified_names: bool,
 }
 
@@ -5463,6 +5464,7 @@ mod tests {
             strict_partial_subtyping: false,
             legacy_overload_expansion: false,
             legacy_generator_send_type: false,
+            enum_member_literal_compat: true,
             reveal_type_qualified_names: false,
         });
         let uniques = UniqueFactory::new();

@@ -1419,6 +1419,34 @@ Names inside function bodies and non-constant names are unaffected.
 
 </Since>
 
+<Since version="1.6.0">
+
+### `enum-member-literal-compat`
+
+Allow a member of an enum that mixes in `str` or `int`, such as a `StrEnum` or
+`IntEnum`, where the literal type of its value is expected. The enum type is then
+assignable to the union of its members' values. A value is still not assignable to
+the enum type.
+
+```python
+from enum import StrEnum
+from typing import Literal
+
+class Color(StrEnum):
+    RED = "red"
+
+x: Literal["red"] = Color.RED  # OK
+```
+
+This assumes that a member behaves like its value. That does not hold for a check
+such as `type(x) is str`, or when the enum overrides methods of `str` or `int`.
+
+- Type: `bool`
+- Default: `true`
+- Flag equivalent: none
+
+</Since>
+
 <Since deprecated="1.0.0">
 
 ### `untyped-def-behavior` (deprecated)

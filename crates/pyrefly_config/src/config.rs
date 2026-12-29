@@ -1671,6 +1671,13 @@ impl ConfigFile {
             .expect(RESOLVED_SETTING)
     }
 
+    pub fn enum_member_literal_compat(&self, path: &ModulePath) -> bool {
+        self.resolved(path)
+            .settings
+            .enum_member_literal_compat
+            .expect(RESOLVED_SETTING)
+    }
+
     pub fn disable_type_errors_in_ide(&self, path: &ModulePath) -> bool {
         self.resolved(path)
             .settings
@@ -3384,6 +3391,7 @@ mod tests {
                     legacy_generator_send_type: None,
                     treat_all_caps_as_final: None,
                     infer_param_types_from_docstring: None,
+                    enum_member_literal_compat: None,
                 },
                 source_db: Default::default(),
                 fallback_source_db: Default::default(),
@@ -3420,6 +3428,7 @@ mod tests {
                         legacy_generator_send_type: None,
                         treat_all_caps_as_final: None,
                         infer_param_types_from_docstring: None,
+                        enum_member_literal_compat: None,
                     }
                 }],
                 coverage: CoverageConfig {
@@ -4324,6 +4333,7 @@ output-format = "omit-errors"
                 legacy_generator_send_type: None,
                 treat_all_caps_as_final: None,
                 infer_param_types_from_docstring: None,
+                enum_member_literal_compat: None,
             },
             sub_configs: vec![
                 SubConfig {
@@ -6373,6 +6383,7 @@ output-format = "omit-errors"
                 legacy_generator_send_type: None,
                 treat_all_caps_as_final: None,
                 infer_param_types_from_docstring: None,
+                enum_member_literal_compat: None,
             },
             sub_configs: vec![],
             ..Default::default()
@@ -6419,6 +6430,7 @@ output-format = "omit-errors"
                 legacy_generator_send_type: None,
                 treat_all_caps_as_final: None,
                 infer_param_types_from_docstring: None,
+                enum_member_literal_compat: None,
             },
             sub_configs: vec![],
             ..Default::default()

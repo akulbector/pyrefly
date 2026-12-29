@@ -658,6 +658,56 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             })
     }
 
+    /// Whether each member of `cls` is an instance of `str` or `int` equal to its value, so that it
+    /// may be used where its value's literal type is expected. This needs
+    /// `enum-member-literal-compat`, a `str` or `int` mixin, and the standard `__new__`, because a
+    /// `__new__` of its own may give a member a different value than the one assigned.
+    fn enum_members_equal_their_values(&self, cls: &Class) -> bool {
+        self.solver().config.enum_member_literal_compat
+            && (self.has_superclass(cls, self.stdlib.str().class_object())
+                || self.has_superclass(cls, self.stdlib.int().class_object()))
+            && self
+                .get_class_member_with_defining_class(cls, &dunder::NEW)
+                .is_some_and(|field| {
+                    matches!(
+                        field.defining_class.module_name().as_str(),
+                        "builtins" | "enum"
+                    )
+                })
+    }
+
+    /// The value of an enum member as a literal, if the member equals it (see
+    /// `enum_members_equal_their_values`). The value must be a literal of the mixed-in type: a
+    /// `str` enum converts any other value with `str()`, which this does not model.
+    pub(crate) fn enum_member_literal_value(&self, lit_enum: &LitEnum) -> Option<Lit> {
+        let cls = lit_enum.class.class_object();
+        if !self.enum_members_equal_their_values(cls) {
+            return None;
+        }
+        let Type::Literal(lit) = self.enum_literal_to_value_type(lit_enum.clone()) else {
+            return None;
+        };
+        let value_class = match &lit.value {
+            Lit::Str(_) => self.stdlib.str(),
+            Lit::Int(_) => self.stdlib.int(),
+            _ => return None,
+        };
+        self.has_superclass(cls, value_class.class_object())
+            .then(|| lit.value.clone())
+    }
+
+    /// The members of `cls` as literal types, if it is an expandable enum whose members may equal
+    /// their values (see `enum_members_equal_their_values`). The enum is assignable to any type
+    /// that each of its members is assignable to. An enum without members can be subclassed, so
+    /// it is not the union of its members and gives `None`.
+    pub(crate) fn literal_compatible_enum_members(&self, cls: &Class) -> Option<Vec<Type>> {
+        if !self.is_expandable_enum(cls) || !self.enum_members_equal_their_values(cls) {
+            return None;
+        }
+        let members = self.get_enum_members(cls);
+        (!members.is_empty()).then(|| members.into_iter().map(Lit::to_explicit_type).collect())
+    }
+
     /// Count distinct members only for enums eligible for literal expansion.
     pub(crate) fn get_expandable_enum_member_count(&self, cls: &Class) -> Option<usize> {
         if self.is_expandable_enum(cls) {

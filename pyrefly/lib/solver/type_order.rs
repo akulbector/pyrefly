@@ -21,6 +21,8 @@ use pyrefly_types::declaration::DeclarationRow;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FuncDef;
 use pyrefly_types::function::FuncDefId;
+use pyrefly_types::literal::Lit;
+use pyrefly_types::literal::LitEnum;
 use pyrefly_types::quantified::TParamDecl;
 use pyrefly_types::sentinel::Sentinel;
 use pyrefly_types::stdlib::Stdlib;
@@ -180,6 +182,14 @@ impl<'solver, Ans: LookupAnswer> TypeOrder<'solver, Ans> {
 
     pub(crate) fn enum_literal_covers_class(self, cls: &Class, member: &Name) -> bool {
         self.0.enum_literal_covers_class(cls, member)
+    }
+
+    pub(crate) fn enum_member_literal_value(self, lit_enum: &LitEnum) -> Option<Lit> {
+        self.0.enum_member_literal_value(lit_enum)
+    }
+
+    pub(crate) fn literal_compatible_enum_members(self, cls: &Class) -> Option<Vec<Type>> {
+        self.0.literal_compatible_enum_members(cls)
     }
 
     pub(crate) fn get_expandable_enum_member_count(self, cls: &Class) -> Option<usize> {
