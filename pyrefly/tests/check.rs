@@ -84,6 +84,7 @@ mod test {
     mod typeform;
     mod typing_self;
     mod unhashable;
+    mod union_unpack;
     mod unittest_mock_patch;
     mod unnecessary_comparison;
     mod unnecessary_type_conversion;
