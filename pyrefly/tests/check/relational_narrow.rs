@@ -200,3 +200,50 @@ def weaker_on_one_path(a: bool, b: bool, c: bool, flag: bool) -> None:
         assert_type(c, Literal[False])
 "#,
 );
+
+// A clause tests at most four names, and a path holds at most eight clauses. Beyond these limits,
+// relations are dropped.
+testcase!(
+    test_relation_limits,
+    r#"
+from typing import Literal, assert_type
+
+def four_names(a: bool, b: bool, c: bool, d: bool) -> None:
+    if a and b and c and d:
+        return
+    if a and b and c:
+        assert_type(d, Literal[False])
+
+def five_names(a: bool, b: bool, c: bool, d: bool, e: bool) -> None:
+    if a and b and c and d and e:
+        return
+    if a and b and c and d:
+        assert_type(e, bool)
+
+def nine_clauses(x0: bool, y0: bool, x1: bool, y1: bool, x2: bool, y2: bool, x3: bool, y3: bool, x4: bool, y4: bool, x5: bool, y5: bool, x6: bool, y6: bool, x7: bool, y7: bool, x8: bool, y8: bool) -> None:
+    if x0 and y0:
+        return
+    if x1 and y1:
+        return
+    if x2 and y2:
+        return
+    if x3 and y3:
+        return
+    if x4 and y4:
+        return
+    if x5 and y5:
+        return
+    if x6 and y6:
+        return
+    if x7 and y7:
+        return
+    if x8 and y8:
+        return
+    if x0:
+        assert_type(y0, Literal[False])
+    if x7:
+        assert_type(y7, Literal[False])
+    if x8:
+        assert_type(y8, bool)
+"#,
+);

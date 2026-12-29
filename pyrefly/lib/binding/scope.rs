@@ -4895,19 +4895,22 @@ impl Scopes {
 
     /// The narrows that the clauses of the current flow imply after the names of `narrowed` were
     /// narrowed, for names that are not in `done` (see `Clauses::implied_narrows`).
-    pub(crate) fn implied_narrows(&self, narrowed: &NarrowOps, done: &SmallSet<Name>) -> NarrowOps {
-        let scope = self.current();
-        scope
-            .flow
-            .facts
-            .clauses
-            .implied_narrows(narrowed, done, |name| {
-                match scope.flow_info(Hashed::new(name))?.idx() {
-                    FlowIdx::Key(idx) => Some(idx),
-                    // The key of a loop's head is not known until the loop ends.
-                    FlowIdx::LoopHead(_) => None,
-                }
-            })
+    pub(crate) fn implied_narrows(
+        &mut self,
+        narrowed: &NarrowOps,
+        done: &SmallSet<Name>,
+    ) -> NarrowOps {
+        let scope = self.current_mut();
+        let mut clauses = mem::take(&mut scope.flow.facts.clauses);
+        let implied = clauses.implied_narrows(narrowed, done, |name| {
+            match scope.flow_info(Hashed::new(name))?.idx() {
+                FlowIdx::Key(idx) => Some(idx),
+                // The key of a loop's head is not known until the loop ends.
+                FlowIdx::LoopHead(_) => None,
+            }
+        });
+        scope.flow.facts.clauses = clauses;
+        implied
     }
 
     /// Discard sequential relationships across paths with unknown intervening writes.

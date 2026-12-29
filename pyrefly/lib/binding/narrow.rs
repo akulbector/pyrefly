@@ -911,34 +911,54 @@ impl NarrowOps {
     }
 }
 
-/// A disjunction of value tests (see `AtomicNarrowOp::value_test_key`) of distinct names: at least
-/// one of the tests passes for the current value of its name.
+/// The most tests that a clause has, and the most clauses that a path or a side of a test holds.
+/// Clauses beyond these limits are dropped, which only loses narrows, so that the cost of clauses
+/// stays bounded.
+const MAX_CLAUSE_TESTS: usize = 4;
+const MAX_CLAUSES: usize = 8;
+
+/// A value test (see `AtomicNarrowOp::value_test_key`) of a name in a clause.
 #[derive(Clone, Debug)]
-pub(crate) struct Clause(Vec<(Name, AtomicNarrowOp)>);
+struct ClauseTest {
+    name: Name,
+    op: AtomicNarrowOp,
+    /// Whether a narrow of the name on the path may have ruled the test out. Only the solver
+    /// decides whether it did; a clause implies a narrow only of a name whose other tests may have
+    /// been ruled out.
+    maybe_ruled_out: bool,
+}
+
+impl ClauseTest {
+    fn is_same_test(&self, other: &Self) -> bool {
+        self.name == other.name && self.op.is_same_value_test(&other.op)
+    }
+}
+
+/// A disjunction of value tests of distinct names: at least one of the tests passes for the current
+/// value of its name.
+#[derive(Clone, Debug)]
+pub(crate) struct Clause(Vec<ClauseTest>);
 
 impl Clause {
     /// Whether every test of `self` is a test of `other`, so that `self` implies `other`.
     fn implies(&self, other: &Self) -> bool {
-        self.0.iter().all(|(name, op)| {
-            other
-                .0
-                .iter()
-                .any(|(other_name, other_op)| other_name == name && other_op.is_same_value_test(op))
-        })
+        self.0
+            .iter()
+            .all(|test| other.0.iter().any(|other| other.is_same_test(test)))
     }
 
     /// The clause that holds when `self` or `other` holds. There is none if it would test a name
-    /// in two different ways.
+    /// in two different ways or have more than `MAX_CLAUSE_TESTS` tests.
     fn or(&self, other: &Self) -> Option<Self> {
         let mut tests = self.0.clone();
-        for (name, op) in &other.0 {
-            match tests.iter().find(|(existing, _)| existing == name) {
-                Some((_, existing)) if existing.is_same_value_test(op) => {}
+        for test in &other.0 {
+            match tests.iter().find(|existing| existing.name == test.name) {
+                Some(existing) if existing.is_same_test(test) => {}
                 Some(_) => return None,
-                None => tests.push((name.clone(), op.clone())),
+                None => tests.push(test.clone()),
             }
         }
-        Some(Self(tests))
+        (tests.len() <= MAX_CLAUSE_TESTS).then_some(Self(tests))
     }
 }
 
@@ -960,7 +980,11 @@ impl TestClauses {
                 .iter()
                 .filter_map(|(name, (op, _))| match op {
                     NarrowOp::Atomic(None, op) if op.is_same_value_test(op) => {
-                        Some(Clause(vec![(name.clone(), op.clone())]))
+                        Some(Clause(vec![ClauseTest {
+                            name: name.clone(),
+                            op: op.clone(),
+                            maybe_ruled_out: false,
+                        }]))
                     }
                     _ => None,
                 })
@@ -991,7 +1015,8 @@ impl TestClauses {
                 BoolOp::Or => (clauses.if_false, clauses.if_true),
             })
             .unzip();
-        let every = every.concat();
+        let mut every = every.concat();
+        every.truncate(MAX_CLAUSES);
         // Some operand's clauses all hold, so each way to pick one clause from every operand
         // gives a clause that holds.
         let some = some
@@ -999,6 +1024,7 @@ impl TestClauses {
             .reduce(|left, right| {
                 left.iter()
                     .flat_map(|left| right.iter().filter_map(|right| left.or(right)))
+                    .take(MAX_CLAUSES)
                     .collect()
             })
             .unwrap_or_default();
@@ -1033,14 +1059,17 @@ impl IntoIterator for Clauses {
 }
 
 impl Clauses {
-    /// Record `clause` unless it has a single test, which is a narrow, or a recorded clause
-    /// implies it. Drop the recorded clauses that it implies.
+    /// Record `clause` unless it has a single test, which is a narrow, a recorded clause implies
+    /// it, or the path already holds `MAX_CLAUSES` clauses. Drop the recorded clauses that it
+    /// implies.
     pub(crate) fn insert(&mut self, clause: Clause) {
         if clause.0.len() < 2 || self.0.iter().any(|existing| existing.implies(&clause)) {
             return;
         }
         self.0.retain(|existing| !clause.implies(existing));
-        self.0.push(clause);
+        if self.0.len() < MAX_CLAUSES {
+            self.0.push(clause);
+        }
     }
 
     /// Record every clause of `clauses`.
@@ -1053,7 +1082,7 @@ impl Clauses {
     /// Remove the clauses that depend on the previous value of `name`.
     pub(crate) fn invalidate(&mut self, name: &Name) {
         self.0
-            .retain(|clause| clause.0.iter().all(|(tested, _)| tested != name));
+            .retain(|clause| clause.0.iter().all(|test| &test.name != name));
     }
 
     /// The clauses that hold on every incoming path: those that a clause of every path implies.
@@ -1070,31 +1099,46 @@ impl Clauses {
         result
     }
 
-    /// The narrows that the clauses imply after the names of `narrowed` were narrowed: in each
-    /// clause that tests one of them, each name that is not in `done` is narrowed by its test
-    /// where the other names' current values, whose keys `current` gives, rule out their tests.
+    /// The narrows that the clauses imply after the names of `narrowed` were narrowed. A narrow
+    /// may rule out the test of its name in a clause unless it is the same test. In each clause in
+    /// which a narrow may have ruled out a test, each name that is not in `done`, and whose
+    /// clause's other tests may all have been ruled out, is narrowed by its test where the other
+    /// names' current values, whose keys `current` gives, rule out their tests.
     pub(crate) fn implied_narrows(
-        &self,
+        &mut self,
         narrowed: &NarrowOps,
         done: &SmallSet<Name>,
         current: impl Fn(&Name) -> Option<Idx<Key>>,
     ) -> NarrowOps {
         let mut implied = NarrowOps::new();
-        for Clause(tests) in &self.0 {
-            let Some(range) = tests
-                .iter()
-                .find_map(|(name, _)| Some(narrowed.0.get(name)?.1))
-            else {
+        for Clause(tests) in &mut self.0 {
+            let mut range = None;
+            for test in tests.iter_mut() {
+                let Some((op, op_range)) = narrowed.0.get(&test.name) else {
+                    continue;
+                };
+                let may_rule_out = match op {
+                    NarrowOp::Atomic(None, AtomicNarrowOp::Implied { op, .. }) => {
+                        !op.is_same_value_test(&test.op)
+                    }
+                    NarrowOp::Atomic(None, op) => !op.is_same_value_test(&test.op),
+                    _ => true,
+                };
+                if may_rule_out {
+                    test.maybe_ruled_out = true;
+                    range = Some(*op_range);
+                }
+            }
+            let Some(range) = range else {
                 continue;
             };
-            for (target, op) in tests {
-                if done.contains(target) {
+            for target in tests.iter() {
+                let others = || tests.iter().filter(|test| test.name != target.name);
+                if done.contains(&target.name) || !others().all(|test| test.maybe_ruled_out) {
                     continue;
                 }
-                let Some(guards) = tests
-                    .iter()
-                    .filter(|(name, _)| name != target)
-                    .map(|(name, test)| Some((current(name)?, test.clone())))
+                let Some(guards) = others()
+                    .map(|test| Some((current(&test.name)?, test.op.clone())))
                     .collect::<Option<Box<[_]>>>()
                 else {
                     continue;
@@ -1103,10 +1147,10 @@ impl Clauses {
                     None,
                     AtomicNarrowOp::Implied {
                         guards,
-                        op: Box::new(op.clone()),
+                        op: Box::new(target.op.clone()),
                     },
                 );
-                match implied.0.entry(target.clone()) {
+                match implied.0.entry(target.name.clone()) {
                     Entry::Occupied(mut entry) => entry.get_mut().0.and(op),
                     Entry::Vacant(entry) => {
                         entry.insert((op, range));
