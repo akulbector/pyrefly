@@ -5,7 +5,18 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use crate::test::util::TestEnv;
 use crate::testcase;
+
+/// A stub for the `Const` marker in the fork's `pyrefly_extensions` module.
+fn const_env() -> TestEnv {
+    TestEnv::one(
+        "pyrefly_extensions",
+        r#"
+class Const[B]: ...
+"#,
+    )
+}
 
 testcase!(
     test_literal_args,
@@ -740,5 +751,87 @@ testcase!(
     r#"
 from typing import reveal_type
 reveal_type("\x00\x1b[31m\t\x7f\x9b☃")  # E: revealed type: Literal['\x00\x1b[31m\t\x7f\x9b☃']
+"#,
+);
+
+testcase!(
+    test_const_type_param_keeps_literals,
+    const_env(),
+    r#"
+from typing import Literal, assert_type
+from pyrefly_extensions import Const
+
+def ident[T: Const](x: T) -> T:
+    return x
+
+assert_type(ident((1, "b", False)), tuple[Literal[1], Literal["b"], Literal[False]])
+assert_type(ident(1), Literal[1])
+assert_type(ident(((1, 2), "x")), tuple[tuple[Literal[1], Literal[2]], Literal["x"]])
+
+class Box[T: Const]:
+    def __init__(self, x: T) -> None:
+        self.x = x
+
+assert_type(Box("a"), Box[Literal["a"]])
+"#,
+);
+
+testcase!(
+    test_const_type_param_unions_different_literals,
+    const_env(),
+    r#"
+from typing import Literal, assert_type
+from pyrefly_extensions import Const
+
+def first[T: Const](a: T, b: T) -> T:
+    return a
+
+assert_type(first(1, 2), Literal[1, 2])
+assert_type(first((1, 2), (3, 4)), tuple[Literal[1], Literal[2]] | tuple[Literal[3], Literal[4]])
+"#,
+);
+
+testcase!(
+    test_const_type_param_with_bound,
+    const_env(),
+    r#"
+from typing import Literal, TypeVar, assert_type
+from pyrefly_extensions import Const
+
+def ints[T: Const[int]](x: T) -> T:
+    return x
+
+assert_type(ints(3), Literal[3])
+ints("x")  # E: `str` is not assignable to upper bound `int` of type variable `T`
+
+L = TypeVar("L", bound=Const)
+S = TypeVar("S", bound=Const[str])
+
+def legacy(x: L) -> L:
+    return x
+
+def legacy_str(x: S) -> S:
+    return x
+
+assert_type(legacy(1), Literal[1])
+assert_type(legacy_str("a"), Literal["a"])
+legacy_str(1)  # E: `int` is not assignable to upper bound `str` of type variable `S`
+"#,
+);
+
+// Without `Const`, literals are promoted when a type variable is solved.
+testcase!(
+    test_type_param_without_const_promotes_literals,
+    r#"
+from typing import assert_type
+
+def ident[T](x: T) -> T:
+    return x
+
+def first[T](a: T, b: T) -> T:
+    return a
+
+assert_type(ident((1, "b")), tuple[int, str])
+assert_type(first((1, 2), (3, 4)), tuple[int, int])
 "#,
 );
