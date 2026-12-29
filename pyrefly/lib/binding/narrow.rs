@@ -10,6 +10,7 @@ use std::iter;
 use std::mem;
 use std::mem::Discriminant;
 use std::sync::Arc;
+use std::vec;
 
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
@@ -131,6 +132,13 @@ pub(crate) enum AtomicNarrowOp {
     GuardedValue {
         guard: Idx<Key>,
         value: Idx<Key>,
+    },
+    /// Narrow by `op` where narrowing the value of every guard by its test gives `Never`. A
+    /// `Clause` of the flow says that one of these tests or `op` passes, so if the guards' current
+    /// values rule out their tests, `op` passes.
+    Implied {
+        guards: Box<[(Idx<Key>, AtomicNarrowOp)]>,
+        op: Box<AtomicNarrowOp>,
     },
     /// Narrowing for sequence pattern matching - confirms the subject is a sequence type
     IsSequence,
@@ -274,6 +282,13 @@ impl DisplayWith<Module> for AtomicNarrowOp {
             AtomicNarrowOp::WalrusValue(value) => write!(f, "WalrusValue({value:?})"),
             AtomicNarrowOp::GuardedValue { guard, value } => {
                 write!(f, "GuardedValue({guard:?}, {value:?})")
+            }
+            AtomicNarrowOp::Implied { guards, op } => {
+                write!(f, "Implied(")?;
+                for (guard, test) in guards {
+                    write!(f, "{guard:?}: {}, ", test.display_with(ctx))?;
+                }
+                write!(f, "{})", op.display_with(ctx))
             }
             AtomicNarrowOp::IsNotSequence => write!(f, "IsNotSequence"),
             AtomicNarrowOp::IsMapping => write!(f, "IsMapping"),
@@ -424,7 +439,7 @@ impl AtomicNarrowOp {
             Self::Placeholder => None,
             Self::MatchSubjectElement(_, _) => None,
             Self::WalrusValue(_) => None,
-            Self::GuardedValue { .. } => None,
+            Self::GuardedValue { .. } | Self::Implied { .. } => None,
             Self::ClassCoverageGate(_) | Self::ClassCoverageGateNeg(_) => None,
         }
     }
@@ -470,7 +485,7 @@ impl AtomicNarrowOp {
             Self::Placeholder => Self::Placeholder,
             // Element projections apply only within the current case.
             Self::MatchSubjectElement(_, _) => Self::Placeholder,
-            Self::GuardedValue { .. } => Self::Placeholder,
+            Self::GuardedValue { .. } | Self::Implied { .. } => Self::Placeholder,
             // Whether the test passed or failed, an evaluated walrus has assigned its value.
             Self::WalrusValue(value) => Self::WalrusValue(*value),
             Self::ClassCoverageGate(ks) => Self::ClassCoverageGateNeg(ks.clone()),
@@ -538,19 +553,6 @@ impl NarrowingSubject {
 }
 
 impl NarrowOp {
-    /// Return a `None` expression if this operation proves the bare name is `None`.
-    fn is_none_expr(&self) -> Option<&Expr> {
-        match self {
-            Self::Atomic(None, AtomicNarrowOp::Is(expr))
-                if matches!(expr, Expr::NoneLiteral(_)) =>
-            {
-                Some(expr)
-            }
-            Self::And(ops) => ops.iter().find_map(Self::is_none_expr),
-            _ => None,
-        }
-    }
-
     /// Produce a Python-like snippet for hover display.
     ///
     /// `base_name` is the variable being narrowed. `snippet` converts a
@@ -909,97 +911,207 @@ impl NarrowOps {
     }
 }
 
-/// A canonical pair of distinct names that cannot both be `None`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ExcludedNonePair([Name; 2]);
+/// A disjunction of value tests (see `AtomicNarrowOp::value_test_key`) of distinct names: at least
+/// one of the tests passes for the current value of its name.
+#[derive(Clone, Debug)]
+pub(crate) struct Clause(Vec<(Name, AtomicNarrowOp)>);
 
-impl ExcludedNonePair {
-    /// The relationship implied when `first and second` is false, for tests whose narrows
-    /// are `x is None` and `y is None` for distinct names `x` and `y`.
-    pub(crate) fn from_none_tests(first: &NarrowOps, second: &NarrowOps) -> Option<Self> {
-        let none_name = |ops: &NarrowOps| {
-            let mut ops = ops.0.iter();
-            match (ops.next(), ops.next()) {
-                (
-                    Some((
-                        name,
-                        (NarrowOp::Atomic(None, AtomicNarrowOp::Is(Expr::NoneLiteral(_))), _),
-                    )),
-                    None,
-                ) => Some(name.clone()),
-                _ => None,
+impl Clause {
+    /// Whether every test of `self` is a test of `other`, so that `self` implies `other`.
+    fn implies(&self, other: &Self) -> bool {
+        self.0.iter().all(|(name, op)| {
+            other
+                .0
+                .iter()
+                .any(|(other_name, other_op)| other_name == name && other_op.is_same_value_test(op))
+        })
+    }
+
+    /// The clause that holds when `self` or `other` holds. There is none if it would test a name
+    /// in two different ways.
+    fn or(&self, other: &Self) -> Option<Self> {
+        let mut tests = self.0.clone();
+        for (name, op) in &other.0 {
+            match tests.iter().find(|(existing, _)| existing == name) {
+                Some((_, existing)) if existing.is_same_value_test(op) => {}
+                Some(_) => return None,
+                None => tests.push((name.clone(), op.clone())),
             }
-        };
-        let mut names = [none_name(first)?, none_name(second)?];
-        names.sort_unstable();
-        (names[0] != names[1]).then_some(Self(names))
+        }
+        Some(Self(tests))
     }
 }
 
-/// Relations apply to the current sequential values of their names. Writes invalidate
-/// affected pairs, and merges intersect incoming paths. The scope delays creation until
-/// enclosing finally suites and eager class scopes have completed, and discards pairs at
-/// loop and exception boundaries. Materialized narrows share ordinary exception-flow limits.
+/// What a test proves on the path on which it is true and on the path on which it is false, as
+/// clauses that all hold there. A clause with one test repeats a narrow of the test; it is kept to
+/// build the clauses of a boolean operation that contains the test.
+#[derive(Debug, Default)]
+pub(crate) struct TestClauses {
+    pub(crate) if_true: Vec<Clause>,
+    pub(crate) if_false: Vec<Clause>,
+}
+
+impl TestClauses {
+    /// The clauses of a single test whose narrows are `ops`: one for each name that the test
+    /// narrows by a value test.
+    pub(crate) fn from_narrows(ops: &NarrowOps) -> Self {
+        let clauses = |ops: &NarrowOps| {
+            ops.0
+                .iter()
+                .filter_map(|(name, (op, _))| match op {
+                    NarrowOp::Atomic(None, op) if op.is_same_value_test(op) => {
+                        Some(Clause(vec![(name.clone(), op.clone())]))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        Self {
+            if_true: clauses(ops),
+            if_false: clauses(&ops.negate()),
+        }
+    }
+
+    /// The clauses of a negation of the test whose clauses are `self`.
+    pub(crate) fn negate(self) -> Self {
+        Self {
+            if_true: self.if_false,
+            if_false: self.if_true,
+        }
+    }
+
+    /// The clauses of the boolean operation `op` whose operands have the clauses `operands`.
+    pub(crate) fn bool_op(op: BoolOp, operands: Vec<Self>) -> Self {
+        // An `and` is true where every operand is true, and false where some operand is false.
+        // An `or` is the reverse.
+        let (every, some): (Vec<_>, Vec<_>) = operands
+            .into_iter()
+            .map(|clauses| match op {
+                BoolOp::And => (clauses.if_true, clauses.if_false),
+                BoolOp::Or => (clauses.if_false, clauses.if_true),
+            })
+            .unzip();
+        let every = every.concat();
+        // Some operand's clauses all hold, so each way to pick one clause from every operand
+        // gives a clause that holds.
+        let some = some
+            .into_iter()
+            .reduce(|left, right| {
+                left.iter()
+                    .flat_map(|left| right.iter().filter_map(|right| left.or(right)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        match op {
+            BoolOp::And => Self {
+                if_true: every,
+                if_false: some,
+            },
+            BoolOp::Or => Self {
+                if_true: some,
+                if_false: every,
+            },
+        }
+    }
+}
+
+/// The clauses with at least two tests that hold on a path. Clauses apply to the current values of
+/// their names: writes invalidate the clauses of the names they write, and merges keep the clauses
+/// that hold on every incoming path. The scope delays creation until enclosing finally suites and
+/// eager class scopes have completed, and discards clauses at loop and exception boundaries.
+/// Narrows that the clauses imply share ordinary exception-flow limits.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ExcludedNonePairs(Vec<ExcludedNonePair>);
+pub(crate) struct Clauses(Vec<Clause>);
 
-impl ExcludedNonePairs {
-    /// Record a pair without duplicating an existing relationship.
-    pub(crate) fn insert(&mut self, pair: ExcludedNonePair) {
-        if !self.0.contains(&pair) {
-            self.0.push(pair);
+impl IntoIterator for Clauses {
+    type Item = Clause;
+    type IntoIter = vec::IntoIter<Clause>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl Clauses {
+    /// Record `clause` unless it has a single test, which is a narrow, or a recorded clause
+    /// implies it. Drop the recorded clauses that it implies.
+    pub(crate) fn insert(&mut self, clause: Clause) {
+        if clause.0.len() < 2 || self.0.iter().any(|existing| existing.implies(&clause)) {
+            return;
+        }
+        self.0.retain(|existing| !clause.implies(existing));
+        self.0.push(clause);
+    }
+
+    /// Record every clause of `clauses`.
+    pub(crate) fn insert_all(&mut self, clauses: impl IntoIterator<Item = Clause>) {
+        for clause in clauses {
+            self.insert(clause);
         }
     }
 
-    /// Record every pair of `other`.
-    pub(crate) fn insert_all(&mut self, other: Self) {
-        for pair in other.0 {
-            self.insert(pair);
-        }
-    }
-
-    /// Remove relationships that depend on the previous value of `name`.
+    /// Remove the clauses that depend on the previous value of `name`.
     pub(crate) fn invalidate(&mut self, name: &Name) {
-        self.0.retain(|pair| !pair.0.contains(name));
+        self.0
+            .retain(|clause| clause.0.iter().all(|(tested, _)| tested != name));
     }
 
-    /// Retain only the relationships that hold on every incoming path.
+    /// Retain only the clauses that hold on every incoming path: those of the first path that a
+    /// clause of every other path implies.
     pub(crate) fn intersection<'a>(mut paths: impl Iterator<Item = &'a Self>) -> Self {
         let Some(first) = paths.next() else {
             return Self::default();
         };
         let mut result = first.clone();
         for path in paths {
-            result.0.retain(|pair| path.0.contains(pair));
+            result
+                .0
+                .retain(|clause| path.0.iter().any(|other| other.implies(clause)));
         }
         result
     }
 
-    /// Build only additional operations implied by existing pairs and `None` narrows.
-    pub(crate) fn implied_narrows(&self, narrow_ops: &NarrowOps) -> NarrowOps {
+    /// The narrows that the clauses imply after the names of `narrowed` were narrowed: in each
+    /// clause that tests one of them, each name that is not in `done` is narrowed by its test
+    /// where the other names' current values, whose keys `current` gives, rule out their tests.
+    pub(crate) fn implied_narrows(
+        &self,
+        narrowed: &NarrowOps,
+        done: &SmallSet<Name>,
+        current: impl Fn(&Name) -> Option<Idx<Key>>,
+    ) -> NarrowOps {
         let mut implied = NarrowOps::new();
-        if self.0.is_empty() {
-            return implied;
-        }
-        for (name, (op, range)) in narrow_ops.0.iter() {
-            let Some(none_expr) = op.is_none_expr() else {
+        for Clause(tests) in &self.0 {
+            let Some(range) = tests
+                .iter()
+                .find_map(|(name, _)| Some(narrowed.0.get(name)?.1))
+            else {
                 continue;
             };
-            for ExcludedNonePair([first, second]) in &self.0 {
-                let peer = if first == name {
-                    second
-                } else if second == name {
-                    first
-                } else {
+            for (target, op) in tests {
+                if done.contains(target) {
+                    continue;
+                }
+                let Some(guards) = tests
+                    .iter()
+                    .filter(|(name, _)| name != target)
+                    .map(|(name, test)| Some((current(name)?, test.clone())))
+                    .collect::<Option<Box<[_]>>>()
+                else {
                     continue;
                 };
-                if !narrow_ops.0.contains_key(peer) {
-                    implied.0.entry(peer.clone()).or_insert_with(|| {
-                        (
-                            NarrowOp::Atomic(None, AtomicNarrowOp::IsNot(none_expr.clone())),
-                            *range,
-                        )
-                    });
+                let op = NarrowOp::Atomic(
+                    None,
+                    AtomicNarrowOp::Implied {
+                        guards,
+                        op: Box::new(op.clone()),
+                    },
+                );
+                match implied.0.entry(target.clone()) {
+                    Entry::Occupied(mut entry) => entry.get_mut().0.and(op),
+                    Entry::Vacant(entry) => {
+                        entry.insert((op, range));
+                    }
                 }
             }
         }

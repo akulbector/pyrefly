@@ -11,94 +11,90 @@
 use crate::testcase;
 
 testcase!(
-    bug = "The false path of `a and b` forgets that `a` and `b` are not both true",
     test_and_false_path,
     r#"
-from typing import assert_type
+from typing import Literal, assert_type
 
 def else_branch(a: bool, b: bool) -> None:
     if a and b:
         pass
     else:
         if a:
-            assert_type(b, bool)  # should be Literal[False]
+            assert_type(b, Literal[False])
         if b:
-            assert_type(a, bool)  # should be Literal[False]
+            assert_type(a, Literal[False])
 
 def negated(a: bool, b: bool) -> None:
     if not (a and b):
         if a:
-            assert_type(b, bool)  # should be Literal[False]
+            assert_type(b, Literal[False])
 "#,
 );
 
 testcase!(
-    bug = "The true path of `a or b` forgets that `a` or `b` is true",
     test_or_true_path,
     r#"
-from typing import assert_type
+from typing import Literal, assert_type
 
 def f(a: bool, b: bool) -> None:
     if a or b:
         if not a:
-            assert_type(b, bool)  # should be Literal[True]
+            assert_type(b, Literal[True])
 
 def assert_or(x: int | None, y: str | None) -> None:
     assert x is not None or y is not None
     if x is None:
-        assert_type(y, str | None)  # should be str
+        assert_type(y, str)
 "#,
 );
 
 testcase!(
-    bug = "A terminating `if a and b` forgets that `a` and `b` are not both true",
     test_early_return,
     r#"
-from typing import assert_type
+from typing import Literal, assert_type
 
 def bools(a: bool, b: bool) -> None:
     if a and b:
         return
     if a:
-        assert_type(b, bool)  # should be Literal[False]
+        assert_type(b, Literal[False])
 
 def flag_and_none(x: int | None, flag: bool) -> None:
     if flag and x is None:
         return
     if flag:
-        assert_type(x, int | None)  # should be int
+        assert_type(x, int)
 
 def literal_comparison(mode: str, x: int | None) -> None:
     if mode == "fast" and x is None:
         raise ValueError()
     if mode == "fast":
-        assert_type(x, int | None)  # should be int
+        assert_type(x, int)
 
 def three_names(a: bool, b: bool, c: bool) -> None:
     if a and b and c:
         return
     if a and b:
-        assert_type(c, bool)  # should be Literal[False]
+        assert_type(c, Literal[False])
 "#,
 );
 
 testcase!(
-    bug = "Tests after an `elif` or a `while` loop forget that the earlier test was false",
     test_elif_and_while,
     r#"
-from typing import assert_type
+from typing import Literal, assert_type
 
 def elif_test(a: bool, b: bool) -> None:
     if a and b:
         pass
     elif a:
-        assert_type(b, bool)  # should be Literal[False]
+        assert_type(b, Literal[False])
 
 def while_test(a: bool, b: bool) -> None:
     while a and b:
         a = False
     if a:
-        assert_type(b, bool)  # should be Literal[False]
+        assert_type(b, Literal[False])
 "#,
 );
 

@@ -26,7 +26,7 @@ use starlark_map::small_set::SmallSet;
 
 use crate::binding::binding::Key;
 use crate::binding::bindings::InitializationStatus;
-use crate::binding::narrow::ExcludedNonePairs;
+use crate::binding::narrow::Clauses;
 use crate::binding::scope::FactTable;
 use crate::binding::scope::FlowInfo;
 use crate::binding::scope::GuardedFacts;
@@ -159,8 +159,8 @@ impl RaiseKind {
 /// The facts about a path that are not about a name.
 #[derive(Debug, Clone, Default)]
 pub(super) struct PathFacts {
-    /// Pairs for which the path excludes both values being `None`.
-    pub(super) excluded_none_pairs: ExcludedNonePairs,
+    /// The relations between names that hold on the path.
+    pub(super) clauses: Clauses,
     /// Attribute initialization has no type to merge and needs no Phi bindings.
     /// An absent entry means the attribute is not initialized on this path.
     pub(super) instance_attribute_initialization: SmallMap<Name, InitializationStatus>,

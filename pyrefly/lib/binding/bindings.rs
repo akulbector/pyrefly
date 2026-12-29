@@ -4441,31 +4441,35 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Bind `narrow_ops` in the current flow, then the narrows that the flow's clauses imply once
+    /// they apply, which read the narrowed values. Each round of implied narrows can imply more;
+    /// a name is narrowed at most once, so the rounds end.
     pub(crate) fn bind_narrow_ops(
         &mut self,
         narrow_ops: &NarrowOps,
         use_location: NarrowUseLocation,
     ) {
-        let implied = self.scopes.implied_none_narrows(narrow_ops);
         let guarded = self.scopes.apply_guarded_initializations(narrow_ops);
-        let mut combined = Cow::Borrowed(narrow_ops);
+        let mut ops = Cow::Borrowed(narrow_ops);
         for (name, (op, range)) in guarded.0 {
-            // An implied None narrow already has a separate binding for this name.
-            if !implied.0.contains_key(&name) {
-                combined.to_mut().and(name, op, range);
-            }
+            ops.to_mut().and(name, op, range);
         }
-        for (name, (op, op_range)) in combined.0.iter_hashed().chain(implied.0.iter_hashed()) {
-            // Narrowing operations should not pin partial types, but they also
-            // should not permanently block pinning. Leave the first-use state
-            // as Undetermined so a subsequent non-narrowing read can still pin.
-            if let Some(initial_idx) = self.lookup_name(name, &mut Usage::Narrow).found() {
-                let narrowed_idx = self.insert_binding(
-                    Key::Narrow(Box::new((name.into_key().clone(), *op_range, use_location))),
-                    Binding::Narrow(initial_idx, Box::new(op.clone()), use_location),
-                );
-                self.narrow_in_current_flow(name, narrowed_idx);
+        let mut done = SmallSet::new();
+        while !ops.0.is_empty() {
+            for (name, (op, op_range)) in ops.0.iter_hashed() {
+                // Narrowing operations should not pin partial types, but they also
+                // should not permanently block pinning. Leave the first-use state
+                // as Undetermined so a subsequent non-narrowing read can still pin.
+                if let Some(initial_idx) = self.lookup_name(name, &mut Usage::Narrow).found() {
+                    let narrowed_idx = self.insert_binding(
+                        Key::Narrow(Box::new((name.into_key().clone(), *op_range, use_location))),
+                        Binding::Narrow(initial_idx, Box::new(op.clone()), use_location),
+                    );
+                    self.narrow_in_current_flow(name, narrowed_idx);
+                }
+                done.insert(name.into_key().clone());
             }
+            ops = Cow::Owned(self.scopes.implied_narrows(&ops, &done));
         }
     }
 

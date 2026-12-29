@@ -5003,7 +5003,8 @@ def reassign_condition(x: str | None, flag: bool) -> None:
         return
     has_x = flag
     if has_x:
-        assert_type(x, str | None)
+        # The early return leaves `x is not None or not flag`.
+        assert_type(x, str)
 
 def reassign_intermediate_condition(
     x: str | None, y: str | None, flag: bool

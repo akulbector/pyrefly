@@ -105,9 +105,9 @@ use crate::binding::expr::Evaluation;
 use crate::binding::expr::Usage;
 use crate::binding::function::SelfAssignments;
 use crate::binding::narrow::AtomicNarrowOp;
-use crate::binding::narrow::ExcludedNonePair;
-use crate::binding::narrow::ExcludedNonePairs;
+use crate::binding::narrow::Clauses;
 use crate::binding::narrow::NarrowOps;
+use crate::binding::narrow::TestClauses;
 use crate::binding::raises::Op;
 use crate::binding::raises::Raise;
 use crate::binding::raises::raise_flags;
@@ -1940,7 +1940,7 @@ struct Loop {
     /// loop binds after the names the test assigned.
     test_exit_narrows: NarrowOps,
     /// The relations the test's false path established.
-    test_exit_pairs: ExcludedNonePairs,
+    test_exit_clauses: Clauses,
     /// The names the test read where they may be unset. The test reads them again on the path
     /// out of the loop, which leaves right after it, so that path counts them as initialized.
     test_exit_checked: Vec<Name>,
@@ -2479,7 +2479,7 @@ struct FinallyExits {
 
 /// Forget the facts of a path that depend on `name`, which the path deletes.
 fn forget_facts_about_deleted(facts: &mut PathFacts, name: &Name, id: NameId) {
-    facts.excluded_none_pairs.invalidate(name);
+    facts.clauses.invalidate(name);
     facts.guarded_initializations.delete(id);
 }
 
@@ -3040,7 +3040,7 @@ impl Scope {
         idx: Idx<Key>,
         style: FlowStyle,
     ) -> Option<(FlowIdx, bool)> {
-        self.flow.facts.excluded_none_pairs.invalidate(name.key());
+        self.flow.facts.clauses.invalidate(name.key());
         // Reassigning a guarded name keeps it initialized, so only a guard write invalidates.
         // An active fact stays true because its name is initialized on this path.
         let id = self.flow.intern(name);
@@ -3098,7 +3098,7 @@ impl Scope {
                 .map_or(info.loop_prior, |current| current.loop_prior)
         };
         let name = self.flow.name(id).clone();
-        self.flow.facts.excluded_none_pairs.invalidate(&name);
+        self.flow.facts.clauses.invalidate(&name);
         self.flow.facts.guarded_initializations.write_guard(id);
         self.flow.write(id, Some(info));
     }
@@ -3317,7 +3317,7 @@ impl Scopes {
                 PathChange::Delta(mut delta) => {
                     delta.entries.retain(|(id, _)| !ids.contains(id));
                     for name in assigned {
-                        delta.facts.excluded_none_pairs.invalidate(name);
+                        delta.facts.clauses.invalidate(name);
                     }
                     for id in &ids {
                         delta.facts.guarded_initializations.write_guard(*id);
@@ -4893,19 +4893,27 @@ impl Scopes {
         info
     }
 
-    /// Build additional operations from relationships valid at their creation sites.
-    pub(crate) fn implied_none_narrows(&self, narrow_ops: &NarrowOps) -> NarrowOps {
-        self.current()
+    /// The narrows that the clauses of the current flow imply after the names of `narrowed` were
+    /// narrowed, for names that are not in `done` (see `Clauses::implied_narrows`).
+    pub(crate) fn implied_narrows(&self, narrowed: &NarrowOps, done: &SmallSet<Name>) -> NarrowOps {
+        let scope = self.current();
+        scope
             .flow
             .facts
-            .excluded_none_pairs
-            .implied_narrows(narrow_ops)
+            .clauses
+            .implied_narrows(narrowed, done, |name| {
+                match scope.flow_info(Hashed::new(name))?.idx() {
+                    FlowIdx::Key(idx) => Some(idx),
+                    // The key of a loop's head is not known until the loop ends.
+                    FlowIdx::LoopHead(_) => None,
+                }
+            })
     }
 
     /// Discard sequential relationships across paths with unknown intervening writes.
     pub(crate) fn clear_relational_facts(&mut self) {
         let flow = &mut self.current_mut().flow;
-        flow.facts.excluded_none_pairs = ExcludedNonePairs::default();
+        flow.facts.clauses = Clauses::default();
         flow.facts.guarded_initializations = GuardedFacts::default();
     }
 
@@ -5895,7 +5903,7 @@ impl Scopes {
             .take()
             .expect("the loop's test has started");
         let value = |info: Option<&FlowInfo>| info.and_then(|info| Some(info.value.as_ref()?.idx));
-        let (exit, narrows, pairs) = match false_path {
+        let (exit, narrows, clauses) = match false_path {
             // A single test's own writes are on the live flow, and its false path narrows them.
             PathChange::Narrows(narrows) => {
                 let assigned = scope
@@ -5910,7 +5918,7 @@ impl Scopes {
                             .then(|| (id, TestExit::Assigned(after.into_owned())))
                     })
                     .collect();
-                (assigned, narrows, ExcludedNonePairs::default())
+                (assigned, narrows, Clauses::default())
             }
             PathChange::Delta(path) => {
                 let exit = path
@@ -5929,7 +5937,7 @@ impl Scopes {
                         Some((id, exit))
                     })
                     .collect();
-                (exit, NarrowOps::new(), path.facts.excluded_none_pairs)
+                (exit, NarrowOps::new(), path.facts.clauses)
             }
         };
         scope.flow.release(start);
@@ -5939,7 +5947,7 @@ impl Scopes {
             .expect("a loop test belongs to an open loop");
         innermost.test_exit = exit;
         innermost.test_exit_narrows = narrows;
-        innermost.test_exit_pairs = pairs;
+        innermost.test_exit_clauses = clauses;
         innermost.test_exit_checked = checked;
     }
 
@@ -9231,20 +9239,18 @@ impl<'a> BindingsBuilder<'a> {
             instance_attribute_initialization.insert(name, initialized);
         }
 
-        let excluded_none_pairs = ExcludedNonePairs::intersection(
+        let clauses = Clauses::intersection(
             flows
                 .iter()
-                .map(|path| &path.delta.facts.excluded_none_pairs)
-                .chain(
-                    matches!(merge_style, MergeStyle::Loop).then_some(&base.excluded_none_pairs),
-                ),
+                .map(|path| &path.delta.facts.clauses)
+                .chain(matches!(merge_style, MergeStyle::Loop).then_some(&base.clauses)),
         );
 
         self.merge_names(&mut flows, range, merge_style, n_branches, label, closing);
 
         // The resulting flow has terminated only if all branches had terminated.
         self.scopes.current_mut().flow.facts = PathFacts {
-            excluded_none_pairs,
+            clauses,
             instance_attribute_initialization,
             guarded_initializations,
             has_terminated,
@@ -9723,7 +9729,7 @@ impl<'a> BindingsBuilder<'a> {
         scope.flow.facts.guarded_initializations = GuardedFacts::default();
         let base = scope.flow.facts.clone();
         // Sequential facts do not establish invariants across loop backedges.
-        scope.flow.facts.excluded_none_pairs = ExcludedNonePairs::default();
+        scope.flow.facts.clauses = Clauses::default();
         let mut entering = Vec::new();
         let mut unset_entering = Vec::new();
         // A local that the path entering the loop left unset may be set at the loop's head if the
@@ -9813,7 +9819,7 @@ impl<'a> BindingsBuilder<'a> {
             head_entries: Vec::with_capacity(entering.len() + unset_entering.len()),
             test_exit: Vec::new(),
             test_exit_narrows: NarrowOps::new(),
-            test_exit_pairs: ExcludedNonePairs::default(),
+            test_exit_clauses: Clauses::default(),
             test_exit_checked: Vec::new(),
             test_start: None,
             finally_depth,
@@ -9989,7 +9995,7 @@ impl<'a> BindingsBuilder<'a> {
             .map_or(range.end(), |stmt| stmt.range().start());
         let test_exit = mem::take(&mut finished.test_exit);
         let test_exit_narrows = mem::take(&mut finished.test_exit_narrows);
-        let test_exit_pairs = mem::take(&mut finished.test_exit_pairs);
+        let test_exit_clauses = mem::take(&mut finished.test_exit_clauses);
         let test_exit_checked = mem::take(&mut finished.test_exit_checked);
         let scope = self.scopes.current_mut();
         let body = Delta {
@@ -10144,11 +10150,7 @@ impl<'a> BindingsBuilder<'a> {
                 }
             }
         }
-        scope
-            .flow
-            .facts
-            .excluded_none_pairs
-            .insert_all(test_exit_pairs);
+        scope.flow.facts.clauses.insert_all(test_exit_clauses);
         for name in &test_exit_checked {
             self.scopes.assume_initialized(name);
         }
@@ -11084,8 +11086,8 @@ impl<'a> BindingsBuilder<'a> {
     /// Bind `test`, an operand of a boolean operation, from the live flow, a path that has
     /// continued from `start`, whose mark is the innermost open mark. Afterwards the live flow is
     /// the path on which `test` is true, and `start`'s mark is the innermost open mark again.
-    /// Returns what the path on which `test` is false changed since `start`, and the narrows of
-    /// `test` if it is a single test. `tested` says whether the operation tests the truth of
+    /// Returns what the path on which `test` is false changed since `start`, and the clauses that
+    /// `test` proves on each path. `tested` says whether the operation tests the truth of
     /// `test`'s value, which the last operand of a boolean operation whose value is used leaves to
     /// the code that uses it.
     fn bind_test_from(
@@ -11094,7 +11096,7 @@ impl<'a> BindingsBuilder<'a> {
         usage: &mut Usage,
         start: &TestStart,
         tested: bool,
-    ) -> (Delta, Option<NarrowOps>) {
+    ) -> (Delta, TestClauses) {
         if !matches!(
             test,
             Expr::BoolOp(_)
@@ -11114,13 +11116,17 @@ impl<'a> BindingsBuilder<'a> {
             facts: flow.facts.clone(),
             last_stmt_expr: None,
         };
-        let (mut false_path, ops) = match test {
+        let (mut false_path, clauses) = match test {
             Expr::BoolOp(ExprBoolOp {
                 op, values, range, ..
             }) => {
                 let (op, range) = (*op, *range);
-                let (decided, excluded) =
+                let (decided, clauses) =
                     self.bind_bool_op_operands(op, values, usage, &own, tested);
+                // A clause recorded before `relations_start` could be materialized as a narrow in
+                // a cleanup or eager nested scope. Blocking the enclosing statement also covers
+                // loop back edges.
+                let record = range.start() >= self.scopes.current().relations_start;
                 let false_path = match op {
                     // The live flow is the path on which every operand was true.
                     BoolOp::And => {
@@ -11130,13 +11136,11 @@ impl<'a> BindingsBuilder<'a> {
                         let scope = self.scopes.current_mut();
                         let mut false_path = scope.take_path(&own);
                         scope.write_path(true_path);
-                        // A relation recorded before `relations_start` could be materialized as
-                        // a narrow in a cleanup or eager nested scope. Blocking the enclosing
-                        // statement also covers loop back edges.
-                        if let Some(pair) = excluded
-                            && range.start() >= scope.relations_start
-                        {
-                            false_path.facts.excluded_none_pairs.insert(pair);
+                        if record {
+                            false_path
+                                .facts
+                                .clauses
+                                .insert_all(clauses.if_false.clone());
                         }
                         false_path
                     }
@@ -11144,18 +11148,22 @@ impl<'a> BindingsBuilder<'a> {
                     BoolOp::Or => {
                         let false_path = self.scopes.current_mut().take_path(&own);
                         self.merge_test_paths(&own, decided, range);
+                        if record {
+                            let facts = &mut self.scopes.current_mut().flow.facts;
+                            facts.clauses.insert_all(clauses.if_true.clone());
+                        }
                         false_path
                     }
                 };
-                (false_path, None)
+                (false_path, clauses)
             }
             // A negation tests the truth of its operand.
             Expr::UnaryOp(ExprUnaryOp { operand, .. }) => {
-                let (negated, ops) = self.bind_test_from(operand, usage, &own, true);
+                let (negated, clauses) = self.bind_test_from(operand, usage, &own, true);
                 let scope = self.scopes.current_mut();
                 let true_path = scope.take_path(&own);
                 scope.write_path(negated);
-                (true_path, ops.map(|ops| ops.negate()))
+                (true_path, clauses.negate())
             }
             _ => unreachable!("only a boolean operation or a negation gets here"),
         };
@@ -11166,7 +11174,7 @@ impl<'a> BindingsBuilder<'a> {
             0..0,
             before.into_iter().filter(|(id, _)| !changed.contains(id)),
         );
-        (false_path, ops)
+        (false_path, clauses)
     }
 
     /// Bind a test that is neither a boolean operation nor a negation from the live flow, as for
@@ -11178,7 +11186,7 @@ impl<'a> BindingsBuilder<'a> {
         usage: &mut Usage,
         start: &TestStart,
         tested: bool,
-    ) -> (Delta, Option<NarrowOps>) {
+    ) -> (Delta, TestClauses) {
         self.ensure_expr(test, usage);
         if tested && self.scopes.in_raise_region() && raise_flags(test).truth_test {
             self.scopes.raise_point(Op::TruthTest);
@@ -11203,14 +11211,13 @@ impl<'a> BindingsBuilder<'a> {
         flow.roll_back(mark);
         flow.release(mark);
         self.bind_narrow_ops(&ops, NarrowUseLocation::Span(range));
-        (false_path, Some(ops))
+        (false_path, TestClauses::from_narrows(&ops))
     }
 
     /// Bind the operands of a boolean operation as tests, each from the path on which the ones
     /// before it let evaluation continue. Returns the paths on which an operand decided the
-    /// operation, which are the false paths of an `and` and the true paths of an `or`, and,
-    /// for an `and` of two `is None` tests of distinct names, the relation its false path
-    /// establishes. The live flow is the path on which the last operand let evaluation continue.
+    /// operation, which are the false paths of an `and` and the true paths of an `or`, and the
+    /// clauses that the operation proves on each path. The live flow is the path on which the last operand let evaluation continue.
     /// The operation tests the truth of every operand but the last, and of the last if
     /// `last_tested`.
     fn bind_bool_op_operands(
@@ -11220,7 +11227,7 @@ impl<'a> BindingsBuilder<'a> {
         usage: &mut Usage,
         start: &TestStart,
         last_tested: bool,
-    ) -> (Vec<Delta>, Option<ExcludedNonePair>) {
+    ) -> (Vec<Delta>, TestClauses) {
         let short_circuit = match op {
             BoolOp::And => Some(false),
             BoolOp::Or => Some(true),
@@ -11228,7 +11235,7 @@ impl<'a> BindingsBuilder<'a> {
         // Each operand's path that decides the operation, and whether the operand's static value
         // rules that path out.
         let mut decided = Vec::with_capacity(values.len());
-        let mut atomic_ops = Vec::with_capacity(values.len());
+        let mut operand_clauses = Vec::with_capacity(values.len());
         // Whether an earlier operand always decides the operation, so that evaluation never
         // reaches this one.
         let mut decided_earlier = false;
@@ -11237,9 +11244,9 @@ impl<'a> BindingsBuilder<'a> {
         let mut values = values.iter_mut().enumerate().peekable();
         while let Some((i, value)) = values.next() {
             let tested = i < last || last_tested;
-            let (false_path, ops) =
+            let (false_path, clauses) =
                 self.bind_test_from(value, &mut usage.as_condition(), start, tested);
-            atomic_ops.push(ops);
+            operand_clauses.push(clauses);
             let static_value = self.sys_info.evaluate_bool(value);
             let ruled_out =
                 decided_earlier || (static_value.is_some() && static_value != short_circuit);
@@ -11272,13 +11279,7 @@ impl<'a> BindingsBuilder<'a> {
                 .filter_map(|(path, ruled_out)| (!ruled_out).then_some(path))
                 .collect()
         };
-        let excluded = match (op, atomic_ops.as_slice()) {
-            (BoolOp::And, [Some(first), Some(second)]) => {
-                ExcludedNonePair::from_none_tests(first, second)
-            }
-            _ => None,
-        };
-        (decided, excluded)
+        (decided, TestClauses::bool_op(op, operand_clauses))
     }
 
     /// Bind a boolean operation whose value is used: every path through it continues past it.

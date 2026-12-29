@@ -1922,6 +1922,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     self.intersect_with_fallback(ty, value.ty(), IntersectFallback::Right)
                 }
             }
+            AtomicNarrowOp::Implied { guards, op } => {
+                let errors = self.error_swallower();
+                let ruled_out = guards.iter().all(|(guard, test)| {
+                    let guard_ty =
+                        self.force_for_narrowing(self.get_idx(*guard).ty(), range, &errors);
+                    self.atomic_narrow(&guard_ty, test, range, &errors)
+                        .is_never()
+                });
+                if ruled_out {
+                    self.atomic_narrow(ty, op, range, &errors)
+                } else {
+                    ty.clone()
+                }
+            }
             AtomicNarrowOp::ClassCoverageGate(_) => ty.clone(),
             AtomicNarrowOp::ClassCoverageGateNeg(keys) => {
                 // Subtract the class only when every positional slot's sub-pattern exhausts its
