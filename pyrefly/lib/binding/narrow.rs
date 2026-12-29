@@ -1056,17 +1056,16 @@ impl Clauses {
             .retain(|clause| clause.0.iter().all(|(tested, _)| tested != name));
     }
 
-    /// Retain only the clauses that hold on every incoming path: those of the first path that a
-    /// clause of every other path implies.
-    pub(crate) fn intersection<'a>(mut paths: impl Iterator<Item = &'a Self>) -> Self {
-        let Some(first) = paths.next() else {
-            return Self::default();
-        };
-        let mut result = first.clone();
-        for path in paths {
-            result
-                .0
-                .retain(|clause| path.0.iter().any(|other| other.implies(clause)));
+    /// The clauses that hold on every incoming path: those that a clause of every path implies.
+    pub(crate) fn intersection<'a>(paths: impl Iterator<Item = &'a Self> + Clone) -> Self {
+        let mut result = Self::default();
+        for clause in paths.clone().flat_map(|path| &path.0) {
+            if paths
+                .clone()
+                .all(|path| path.0.iter().any(|other| other.implies(clause)))
+            {
+                result.insert(clause.clone());
+            }
         }
         result
     }

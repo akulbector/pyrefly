@@ -132,6 +132,19 @@ def nonterminating(a: bool, b: bool) -> None:
     if a:
         assert_type(b, bool)
 
+def walrus(a: bool, b: bool, c: bool) -> None:
+    if a and b:
+        return
+    if (a := c):
+        assert_type(b, bool)
+
+def augmented(a: bool, b: bool, c: bool) -> None:
+    if a and b:
+        return
+    a |= c
+    if a:
+        assert_type(b, bool)
+
 def loop_backedge(a: bool, b: bool, items: list[int]) -> None:
     if a and b:
         return
@@ -157,5 +170,33 @@ def other_test(x: int | None, y: int | None, z: int) -> None:
     if x:
         # `x` may be `0`, so `y` may be `None`.
         assert_type(y, int | None)
+"#,
+);
+
+// A merge keeps a clause that every incoming path implies, even if the paths state it differently.
+testcase!(
+    test_relation_merges,
+    r#"
+from typing import Literal, assert_type
+
+def reordered(a: bool, b: bool, flag: bool) -> None:
+    if flag:
+        if a and b:
+            return
+    else:
+        if b and a:
+            raise ValueError()
+    if a:
+        assert_type(b, Literal[False])
+
+def weaker_on_one_path(a: bool, b: bool, c: bool, flag: bool) -> None:
+    if flag:
+        if a and b:
+            return
+    else:
+        if a and b and c:
+            return
+    if a and b:
+        assert_type(c, Literal[False])
 "#,
 );
