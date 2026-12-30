@@ -132,6 +132,21 @@ def infer[*Ts](x: Union[*Ts]) -> tuple[*Ts]: ...
 
 assert_type(infer(1), tuple[int])
 assert_type(infer("hi"), tuple[str])
+
+def u(x: int | str) -> None:
+    assert_type(infer(x), tuple[int | str])
+
+# An argument that is an element of what another argument solved `Ts` to adds nothing.
+def mix[*Ts](t: tuple[*Ts], y: Union[*Ts]) -> tuple[*Ts]: ...
+
+assert_type(mix((1, "a"), "b"), tuple[int, str])
+mix((1, "a"), b"b")  # E: Argument `Literal[b'b']` is not assignable to parameter `y` with type `int | str`
+
+# Several arguments do not show the order or number of the elements, so each one is a
+# possible one-element tuple.
+def two[*Ts](x: Union[*Ts], y: Union[*Ts]) -> tuple[*Ts]: ...
+
+assert_type(two(1, "a"), tuple[int] | tuple[str])
 "#,
 );
 

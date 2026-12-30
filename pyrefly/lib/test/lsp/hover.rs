@@ -7204,3 +7204,16 @@ print(f)
     assert!(report.contains("Original docstring"), "got: {report}");
     assert!(!report.contains("Wrapper docstring"), "got: {report}");
 }
+
+#[test]
+fn hover_union_unpack() {
+    let code = r#"
+from typing import Union
+
+def f[*Ts](x: Union[*Ts]) -> Union[*Ts]:
+    return x
+#          ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert!(report.contains("x: Union[*Ts]"), "{report}");
+}

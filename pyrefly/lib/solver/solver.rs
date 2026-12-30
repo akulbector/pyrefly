@@ -47,6 +47,7 @@ use pyrefly_types::quantified::QuantifiedOrigin;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::simplify::intersect;
 use pyrefly_types::simplify::simplify_tuples_and_distribute_unpacking;
+use pyrefly_types::simplify::union_of_elements;
 use pyrefly_types::simplify::unions;
 use pyrefly_types::simplify::unions_with_literals;
 use pyrefly_types::special_form::SpecialForm;
@@ -1437,6 +1438,12 @@ impl Solver {
     /// Simplify a type as much as we can.
     fn simplify_mut(&self, t: &mut Type, env: &dyn TypeEnv) {
         t.transform_mut(&mut |x| {
+            // When a TypeVarTuple is solved, `Union[*Ts]` becomes the union of its elements.
+            if let Type::ElementOfTypeVarTuple(type_var_tuple) = x
+                && !matches!(**type_var_tuple, Type::Quantified(_) | Type::Var(_))
+            {
+                *x = union_of_elements(type_var_tuple, env, &self.heap);
+            }
             if let Type::Union(u) = x {
                 *x = u.map_members(|members| unions(members, env, &self.heap));
             }

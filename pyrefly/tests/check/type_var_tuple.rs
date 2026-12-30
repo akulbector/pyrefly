@@ -210,10 +210,10 @@ def test[*Ts, T](f: Callable[[*Ts], T], t: tuple[*Ts], *args: *Ts):
     x = (*t,)
 
     # This error message could be improved
-    x = (*args, *args)  # E: `tuple[ElementOf[Ts] | Unknown, ...]` is not assignable to variable `x` with type `tuple[*Ts]`
+    x = (*args, *args)  # E: `tuple[Union[*Ts] | Unknown, ...]` is not assignable to variable `x` with type `tuple[*Ts]`
     x = (*args, 1)  # E: `tuple[*Ts, Literal[1]]` is not assignable to variable `x` with type `tuple[*Ts]`
     x = (1, *args)  # E: `tuple[Literal[1], *Ts]` is not assignable to variable `x` with type `tuple[*Ts]`
-    x = (*t, *t)  # E: `tuple[ElementOf[Ts] | Unknown, ...]` is not assignable to variable `x` with type `tuple[*Ts]`
+    x = (*t, *t)  # E: `tuple[Union[*Ts] | Unknown, ...]` is not assignable to variable `x` with type `tuple[*Ts]`
     x = (*t, 1)  # E: `tuple[*Ts, Literal[1]]` is not assignable to variable `x` with type `tuple[*Ts]`
     x = (1, *t)  # E: `tuple[Literal[1], *Ts]` is not assignable to variable `x` with type `tuple[*Ts]`
     f(*args, *args)  # E: Expected at most one unpacked variadic argument

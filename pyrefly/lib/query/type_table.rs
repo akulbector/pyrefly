@@ -391,8 +391,8 @@ pub(super) fn type_to_indexed_shape(
                 bounds,
             )
         }
-        Type::ElementOfTypeVarTuple(quantified) => {
-            insert_indexed_type_variable(table, quantified.name().to_string(), Vec::new())
+        Type::ElementOfTypeVarTuple(type_var_tuple) => {
+            type_to_indexed_shape(context, type_var_tuple, table)
         }
         Type::TypeGuard(inner) => {
             let inner = type_to_indexed_shape(context, inner, table);
