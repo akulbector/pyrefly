@@ -4685,14 +4685,38 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // Every key of an anonymous TypedDict is optional, so an unknown key is not an
                     // error. A key that the literals do not name may have been added by code that
                     // is not followed here, such as `update()`, with a value of any type, so it
-                    // reads as `Any`. Any other string reads as the union of the field types.
+                    // reads as `Any`. It is an error only when the binding step found that nothing
+                    // in the function could add it. Any other string reads as the union of the
+                    // field types.
                     let value_ty = typed_dict.compute_value_type(self.heap, self);
                     self.distribute_over_union(&slice_ty, |ty| {
                         match self.literal_typed_dict_key_name(ty) {
-                            Some(key_name) => typed_dict.field(&key_name).map_or_else(
-                                || self.heap.mk_any_implicit(),
-                                |field| field.ty.clone(),
-                            ),
+                            Some(key_name) => match typed_dict.field(&key_name) {
+                                Some(field) => field.ty.clone(),
+                                None if self.bindings().is_missing_dict_key_read(slice.range()) => {
+                                    let mut builder = errors.error_builder(
+                                        slice.range(),
+                                        ErrorKind::BadTypedDictKey,
+                                        format!(
+                                            "Key `{key_name}` is not in this dict, and the \
+                                             function never adds it"
+                                        ),
+                                    );
+                                    if let Some(suggestion) = best_suggestion(
+                                        &key_name,
+                                        typed_dict
+                                            .fields
+                                            .iter()
+                                            .map(|(candidate, _)| Candidate::measured(candidate, 0)),
+                                    ) {
+                                        builder = builder
+                                            .with_detail(format!("Did you mean `{suggestion}`?"));
+                                    }
+                                    builder.emit();
+                                    self.heap.mk_any_error()
+                                }
+                                None => self.heap.mk_any_implicit(),
+                            },
                             None
                                 if self.is_subset_eq(
                                     ty,

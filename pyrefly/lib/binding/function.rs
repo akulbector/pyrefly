@@ -29,20 +29,26 @@ use pyrefly_types::quantified::TParamOwner;
 use pyrefly_types::types::AnyStyle;
 use pyrefly_util::prelude::VecExt;
 use pyrefly_util::visit::Visit;
+use ruff_python_ast::CmpOp;
 use ruff_python_ast::Decorator;
 use ruff_python_ast::ExceptHandler;
 use ruff_python_ast::Expr;
+use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprCall;
+use ruff_python_ast::ExprCompare;
 use ruff_python_ast::ExprContext;
+use ruff_python_ast::ExprSubscript;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::Keyword;
 use ruff_python_ast::Operator;
 use ruff_python_ast::Parameters;
 use ruff_python_ast::Stmt;
+use ruff_python_ast::StmtAssign;
 use ruff_python_ast::StmtExpr;
 use ruff_python_ast::StmtFunctionDef;
 use ruff_python_ast::StmtRaise;
 use ruff_python_ast::StmtReturn;
+use ruff_python_ast::StmtTry;
 use ruff_python_ast::TypeParam;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor;
@@ -187,6 +193,169 @@ impl<'a, 'b> SourceOrderVisitor<'a> for SuperMethodCallFinder<'b> {
             }
             _ => walk_expr(self, expr),
         }
+    }
+}
+
+/// Finds the reads `d["key"]` in a function body of keys that nothing in the body could give the
+/// dict `d`. `d` must be a local name that the body assigns only dict literals whose keys are
+/// string literals, and that the body uses only in subscripts with string-literal keys, in
+/// `"key" in d` tests and in calls of methods that cannot add keys. The dict then never leaves
+/// the body's view, so a key that no literal names and that the body never writes, deletes or
+/// tests is missing. Reads in a `try` body are skipped, because the body may expect the
+/// `KeyError`.
+#[derive(Default)]
+struct MissingDictKeyReads<'a> {
+    /// The dicts by name. `None` marks a name with a use that the rules above do not allow.
+    dicts: SmallMap<&'a Name, Option<LocalDict<'a>>>,
+    /// How many function, lambda and class bodies inside the function body enclose the visit.
+    /// A use there is not allowed, because it may run at any time.
+    nesting: usize,
+    /// How many `try` bodies enclose the visit.
+    try_depth: usize,
+}
+
+#[derive(Default)]
+struct LocalDict<'a> {
+    /// Whether the body assigns a dict literal to the name, which makes the name local.
+    assigned: bool,
+    /// The keys that the literals name and that the body writes, deletes or tests.
+    keys: SmallSet<&'a str>,
+    /// The keys of the subscript reads, with the ranges of the keys.
+    reads: Vec<(&'a str, TextRange)>,
+}
+
+impl<'a> MissingDictKeyReads<'a> {
+    /// The ranges of the keys of the reads that no literal, write, deletion or test explains.
+    fn find(parameters: &'a Parameters, body: &'a [Stmt]) -> impl Iterator<Item = TextRange> {
+        let mut finder = Self::default();
+        finder.visit_parameters(parameters);
+        finder.visit_body(body);
+        finder
+            .dicts
+            .into_values()
+            .flatten()
+            .filter(|dict| dict.assigned)
+            .flat_map(|dict| {
+                let keys = dict.keys;
+                dict.reads
+                    .into_iter()
+                    .filter(move |(key, _)| !keys.contains(key))
+                    .map(|(_, range)| range)
+            })
+    }
+
+    /// The dict for an allowed use of `name`, or `None` if `name` has a use that is not allowed.
+    fn dict(&mut self, name: &'a Name) -> Option<&mut LocalDict<'a>> {
+        if self.nesting > 0 {
+            self.dicts.insert(name, None);
+            return None;
+        }
+        self.dicts
+            .entry(name)
+            .or_insert_with(|| Some(LocalDict::default()))
+            .as_mut()
+    }
+
+    fn nested(&mut self, visit: impl FnOnce(&mut Self)) {
+        self.nesting += 1;
+        visit(self);
+        self.nesting -= 1;
+    }
+}
+
+impl<'a> SourceOrderVisitor<'a> for MissingDictKeyReads<'a> {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        match stmt {
+            Stmt::Assign(StmtAssign { targets, value, .. })
+                if let [Expr::Name(name)] = targets.as_slice()
+                    && let Expr::Dict(dict) = &**value
+                    && let Some(keys) = dict
+                        .items
+                        .iter()
+                        .map(|item| {
+                            Some(item.key.as_ref()?.as_string_literal_expr()?.value.to_str())
+                        })
+                        .collect::<Option<Vec<_>>>() =>
+            {
+                if let Some(local) = self.dict(&name.id) {
+                    local.assigned = true;
+                    local.keys.extend(keys);
+                }
+                self.visit_expr(value);
+            }
+            Stmt::FunctionDef(_) | Stmt::ClassDef(_) => self.nested(|x| walk_stmt(x, stmt)),
+            Stmt::Try(StmtTry {
+                body,
+                handlers,
+                orelse,
+                finalbody,
+                ..
+            }) => {
+                self.try_depth += 1;
+                self.visit_body(body);
+                self.try_depth -= 1;
+                for handler in handlers {
+                    self.visit_except_handler(handler);
+                }
+                self.visit_body(orelse);
+                self.visit_body(finalbody);
+            }
+            _ => walk_stmt(self, stmt),
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        match expr {
+            Expr::Lambda(_) => self.nested(|x| walk_expr(x, expr)),
+            Expr::Name(name) => {
+                self.dicts.insert(&name.id, None);
+            }
+            Expr::Subscript(ExprSubscript {
+                value, slice, ctx, ..
+            }) if let Expr::Name(name) = &**value
+                && let Expr::StringLiteral(key) = &**slice =>
+            {
+                let in_try = self.try_depth > 0;
+                if let Some(local) = self.dict(&name.id) {
+                    let key_str = key.value.to_str();
+                    match ctx {
+                        ExprContext::Load if in_try => {}
+                        ExprContext::Load => local.reads.push((key_str, key.range)),
+                        _ => {
+                            local.keys.insert(key_str);
+                        }
+                    }
+                }
+            }
+            Expr::Compare(ExprCompare { ops, operands, .. })
+                if let [CmpOp::In | CmpOp::NotIn] = &**ops
+                    && let [Expr::StringLiteral(key), Expr::Name(name)] = &**operands =>
+            {
+                if let Some(local) = self.dict(&name.id) {
+                    local.keys.insert(key.value.to_str());
+                }
+            }
+            Expr::Call(ExprCall {
+                func, arguments, ..
+            }) if let Expr::Attribute(ExprAttribute { value, attr, .. }) = &**func
+                && let Expr::Name(name) = &**value
+                && matches!(
+                    attr.id.as_str(),
+                    "get" | "keys" | "values" | "items" | "copy"
+                ) =>
+            {
+                self.dict(&name.id);
+                self.visit_arguments(arguments);
+            }
+            _ => walk_expr(self, expr),
+        }
+    }
+
+    /// Every other binding of a name, such as a parameter, an import, a `def`, an `except` or
+    /// `match` capture, or a `global` or `nonlocal` declaration, is not allowed. So are names
+    /// that appear as attributes or keyword arguments, which is stricter than needed.
+    fn visit_identifier(&mut self, identifier: &'a Identifier) {
+        self.dicts.insert(&identifier.id, None);
     }
 }
 
@@ -1336,6 +1505,8 @@ impl<'a> BindingsBuilder<'a> {
             [] | [Stmt::Pass(_)] => BodyKind::Trivial,
             _ => BodyKind::Other,
         };
+        self.missing_dict_key_reads
+            .extend(MissingDictKeyReads::find(parameters, &body));
         if decorators.is_overload && !body_kind.is_placeholder_or_trivial() {
             self.error(
                 func_name.range(),
