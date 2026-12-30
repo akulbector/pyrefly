@@ -663,6 +663,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// `Bindings::correlated_operands`), `f` is applied once to each pair of values they can hold
     /// together, if there are at most `MAX_CORRELATED_OPERANDS` of them, rather than to their
     /// joined types.
+    ///
+    /// `lhs` and `rhs` are the operands' types at the read, after any narrowing, so each pair is
+    /// limited to them. A pair that one of them rules out, such as `(None, None)` after
+    /// `x is not None`, is left out, because no run reaches the operation with it.
     fn on_correlated_operands(
         &self,
         range: TextRange,
@@ -680,24 +684,35 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         else {
             return f(lhs, rhs);
         };
-        let element = |member: &Type, index| {
-            self.get_facet_chain_type(
+        // The element of `member` at `index`, limited to the operand's type `operand`. An element
+        // that already fits `operand` stays as it is, since intersecting `date` with
+        // `datetime | date` would give `datetime | date`.
+        let element = |member: &Type, index, operand: &Type| {
+            let element = self.get_facet_chain_type(
                 &TypeInfo::of_ty(member.clone()),
                 &FacetChain::new(Vec1::new(FacetKind::Index(index))),
                 range,
-            )
+            );
+            if self.is_subset_eq(&element, operand) {
+                element
+            } else {
+                self.intersect_with_fallback(operand, &element, IntersectFallback::Right)
+            }
         };
-        self.unions(
-            members
-                .iter()
-                .map(|member| {
-                    f(
-                        &element(member, operands.left),
-                        &element(member, operands.right),
-                    )
-                })
-                .collect(),
-        )
+        let results = members
+            .iter()
+            .filter_map(|member| {
+                let left = element(member, operands.left, lhs);
+                let right = element(member, operands.right, rhs);
+                (!left.is_never() && !right.is_never()).then(|| f(&left, &right))
+            })
+            .collect::<Vec<_>>();
+        if results.is_empty() {
+            // If the operands' types rule out every pair, check their types as they are.
+            f(lhs, rhs)
+        } else {
+            self.unions(results)
+        }
     }
 
     /// Check if a type is exactly `Literal[0]` (either implicit or explicit).
