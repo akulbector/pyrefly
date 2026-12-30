@@ -1,0 +1,210 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+//! Names that the paths into a merge give different values: a later test of one name tells which
+//! paths are possible, and so narrows the others, and an operation on several of them is checked
+//! once for each path.
+
+use crate::testcase;
+
+testcase!(
+    test_correlated_if_else,
+    r#"
+from typing import Literal, assert_type
+def f(flag: bool):
+    if flag:
+        x, y = 1, "a"
+    else:
+        x, y = None, None
+    if x is not None:
+        assert_type(y, Literal["a"])
+    else:
+        assert_type(y, None)
+    if y is None:
+        assert_type(x, None)
+"#,
+);
+
+testcase!(
+    test_correlated_separate_assignments,
+    r#"
+from typing import Literal, assert_type
+def f(flag: bool, s: str):
+    if flag:
+        x = s
+        y = 0
+    else:
+        x = None
+        y = None
+    if x:
+        assert_type(y, Literal[0])
+    if isinstance(y, int):
+        assert_type(x, str)
+"#,
+);
+
+testcase!(
+    test_correlated_three_names,
+    r#"
+from typing import assert_type
+def f(flag: bool, a: int, b: str, c: bytes):
+    if flag:
+        x, y, z = a, b, c
+    else:
+        x, y, z = None, None, None
+    if x is not None:
+        assert_type(y, str)
+        assert_type(z, bytes)
+"#,
+);
+
+testcase!(
+    test_correlated_elif,
+    r#"
+from typing import assert_type
+def f(n: int, a: int, b: str, c: bytes):
+    if n == 0:
+        kind, value = "int", a
+    elif n == 1:
+        kind, value = "str", b
+    else:
+        kind, value = "bytes", c
+    if kind == "str":
+        assert_type(value, str)
+    elif kind == "int":
+        assert_type(value, int)
+    else:
+        assert_type(value, bytes)
+"#,
+);
+
+testcase!(
+    test_correlated_match,
+    r#"
+from typing import assert_type
+def f(n: int, a: int, b: str):
+    match n:
+        case 0:
+            kind, value = "int", a
+        case _:
+            kind, value = "str", b
+    if kind == "int":
+        assert_type(value, int)
+"#,
+);
+
+testcase!(
+    test_correlated_early_return,
+    r#"
+from typing import assert_type
+def f(n: int, a: int, b: str):
+    if n == 0:
+        x, y = a, None
+    elif n == 1:
+        return
+    else:
+        x, y = None, b
+    if x is None:
+        return
+    assert_type(y, None)
+"#,
+);
+
+testcase!(
+    test_correlated_narrowed_name,
+    r#"
+import datetime
+def check(value: datetime.datetime | datetime.date, now: datetime.datetime) -> bool:
+    lower = now
+    if isinstance(value, datetime.datetime):
+        pass
+    else:
+        lower = lower.date()
+    return lower <= value
+"#,
+);
+
+testcase!(
+    test_correlated_binary_operation,
+    r#"
+from typing import assert_type
+def f(flag: bool, a: int, b: str):
+    if flag:
+        x, y = a, a
+    else:
+        x, y = b, b
+    assert_type(x + y, int | str)
+"#,
+);
+
+testcase!(
+    test_correlated_unannotated,
+    r#"
+import datetime
+def to_naive(v):
+    return v.replace(tzinfo=None)
+def check(value, now: datetime.datetime) -> bool:
+    lower = now
+    if isinstance(value, datetime.datetime):
+        value = to_naive(value)
+    else:
+        assert isinstance(value, datetime.date)
+        lower = lower.date()
+    return lower <= value
+"#,
+);
+
+testcase!(
+    test_correlated_reassigned,
+    r#"
+from typing import assert_type
+def f(flag: bool, s: str | None):
+    if flag:
+        x, y = 1, "a"
+    else:
+        x, y = None, None
+    y = s
+    if x is not None:
+        assert_type(y, str | None)
+"#,
+);
+
+testcase!(
+    test_correlated_unrelated_paths,
+    r#"
+from typing import assert_type
+def f(flag: bool, a: int | None, b: str | None):
+    if flag:
+        x, y = a, b
+    else:
+        x, y = None, b
+    if x is not None:
+        assert_type(y, str | None)
+"#,
+);
+
+// Beyond four paths, the names are not correlated, to bound the cost of the check.
+testcase!(
+    bug = "A merge of more than four paths does not correlate its names",
+    test_correlated_too_many_paths,
+    r#"
+from typing import assert_type
+def f(n: int, a: int, b: str):
+    if n == 0:
+        x, y = a, a
+    elif n == 1:
+        x, y = b, b
+    elif n == 2:
+        x, y = a, a
+    elif n == 3:
+        x, y = b, b
+    else:
+        x, y = None, None
+    if x is None:
+        assert_type(y, int | str | None)
+"#,
+);

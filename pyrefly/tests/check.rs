@@ -27,6 +27,7 @@ mod test {
     mod class_subtyping;
     mod class_super;
     mod contextual;
+    mod correlated_values;
     mod dataclass_transform;
     mod dataclasses;
     mod decorators;
