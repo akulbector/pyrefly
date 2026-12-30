@@ -2412,17 +2412,36 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             || ann.is_final()
                             || ann.has_qualifier(&Qualifier::ReadOnly)
                     });
+                    if from_other_method {
+                        // Outside the constructors, a value that fits the known part of the
+                        // earlier values' type adds nothing. Then it cannot make unknown parts
+                        // precise, such as the elements of a `list[Unknown]`, and a literal that
+                        // fits a declared literal type is not promoted, which is why the fit is
+                        // checked before promotion. The earlier values' `Unknown` members are
+                        // left out because every value fits them.
+                        let known_ty = self.unions(
+                            union_types
+                                .iter()
+                                .flat_map(|ty| ty.as_unions())
+                                .filter(|ty| !matches!(ty, Type::Any(AnyStyle::Implicit)))
+                                .cloned()
+                                .collect(),
+                        );
+                        if self.is_subset_eq(&value_ty, &known_ty) {
+                            continue;
+                        }
+                    }
                     let value_ty = if annotation_fixes_type {
                         value_ty
                     } else {
                         value_ty.promote(self.stdlib)
                     };
                     if from_other_method {
-                        // Outside the constructors, a value that depends on the method's own
-                        // type parameters cannot describe the attribute, and an unknown type,
-                        // such as an unannotated parameter or a read of the attribute that is
-                        // still being inferred, does not widen the type that the constructors
-                        // give. The constructors' type checks these assignments instead.
+                        // A value that depends on the method's own type parameters cannot
+                        // describe the attribute, and an unknown type, such as an unannotated
+                        // parameter or a read of the attribute that is still being inferred,
+                        // does not widen the type that the constructors give. The constructors'
+                        // type checks these assignments instead.
                         let method_tparam_errors = self.error_collector();
                         if matches!(receiver_kind, MethodSelfKind::Instance) {
                             self.check_and_sanitize_type_parameters(
