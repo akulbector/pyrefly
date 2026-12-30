@@ -31,14 +31,16 @@ Docs: * (glob)
 ## Inference without a config file
 
 With no nearby config, Pyrefly reports the `basic` preset's errors but infers
-return types and first-use types as the `default` preset does.
+return types and first-use types as the `default` preset does. No error kind is
+more severe than in the `default` preset, so division by zero is a warning.
 
 ```scrut {output_stream: stdout}
 $ INFER_DIR=$(mktemp -d -p /tmp infer.XXXXXX) && \
-> printf 'def f():\n    return 1\nreveal_type(f())\ndef g():\n    xs = []\n    xs.append(1)\n    reveal_type(xs)\n' > $INFER_DIR/a.py && \
+> printf 'def f():\n    return 1\nreveal_type(f())\ndef g():\n    xs = []\n    xs.append(1)\n    reveal_type(xs)\ndef h():\n    1 / 0\n' > $INFER_DIR/a.py && \
 > $PYREFLY check $INFER_DIR/a.py --output-format=min-text 2>/dev/null; rm -rf $INFER_DIR
  INFO */a.py:3:12-17: revealed type: Literal[1] [reveal-type] (glob)
  INFO */a.py:7:16-20: revealed type: list[int] [reveal-type] (glob)
+ WARN */a.py:9:5-10: Cannot divide by zero: `/` with a literal zero divisor [division-by-zero] (glob)
 [0]
 ```
 

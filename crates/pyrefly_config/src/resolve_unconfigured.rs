@@ -12,12 +12,15 @@
 
 use std::path::Path;
 
+use enum_iterator::all;
 use tracing::debug;
 
 use crate::base::ConfigBase;
 use crate::base::Preset;
 use crate::config::ConfigFile;
 use crate::config::SynthesizedPresetReason;
+use crate::error::ErrorDisplayConfig;
+use crate::error_kind::ErrorKind;
 use crate::migration::run::find_and_migrate_in_memory;
 
 /// User-facing override for the unconfigured-config resolver. Maps to the
@@ -128,11 +131,24 @@ pub fn resolve_unconfigured_config(start: &Path, over: UnconfiguredOverride) -> 
 /// The basic preset's error severities with the default preset's type
 /// inference. The inference settings are set explicitly so that they take
 /// precedence over the values that `Preset::Basic` would otherwise apply.
+///
+/// Each error kind takes the less severe of its basic and default
+/// severities. The fallback checks unannotated code as the default preset
+/// does, so turning on that checking never makes a kind more severe than
+/// the default preset makes it.
 fn basic_fallback() -> ConfigFile {
     let defaults = ConfigBase::builtin_defaults();
+    let basic = Preset::Basic
+        .apply()
+        .errors
+        .expect("the basic preset sets a severity for every error kind");
+    let errors = all::<ErrorKind>()
+        .map(|kind| (kind, basic.severity(kind).min(kind.default_severity())))
+        .collect();
     ConfigFile {
         root: ConfigBase {
             preset: Some(Preset::Basic),
+            errors: Some(ErrorDisplayConfig::new(errors)),
             check_unannotated_defs: defaults.check_unannotated_defs,
             infer_return_types: defaults.infer_return_types,
             infer_with_first_use: defaults.infer_with_first_use,
@@ -147,13 +163,11 @@ fn basic_fallback() -> ConfigFile {
 
 #[cfg(test)]
 mod tests {
-    use enum_iterator::all;
     use pyrefly_python::module_path::ModulePath;
     use pyrefly_util::fs_anyhow;
 
     use super::*;
     use crate::base::InferReturnTypes;
-    use crate::error_kind::ErrorKind;
     use crate::error_kind::Severity;
     use crate::migration::run::MigratedConfigSource;
     use crate::migration::run::MigratedFromKind;
