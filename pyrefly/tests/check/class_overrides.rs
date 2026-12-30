@@ -3793,3 +3793,36 @@ class Child(Parent):
     x = A()
     "#,
 );
+
+// A parent method whose body is only `pass`, `...` or a docstring, and whose return type is
+// inferred, is a stub. Its inferred `None` says nothing about what overrides return.
+testcase!(
+    bug = "An unannotated stub's inferred `None` return should not constrain overrides",
+    test_stub_body_allows_override,
+    r#"
+def lookup(url):
+    return {"id": url}
+class Extractor:
+    def extract(self, url):
+        pass
+    def name(self):
+        """The site name."""
+    async def fetch(self):
+        ...
+    def size(self) -> None:
+        pass
+    def count(self):
+        return None
+class SiteExtractor(Extractor):
+    def extract(self, url):  # E: `SiteExtractor.extract` overrides parent class `Extractor` in an inconsistent manner
+        return lookup(url)
+    def name(self):  # E: `SiteExtractor.name` overrides parent class `Extractor` in an inconsistent manner
+        return "site"
+    async def fetch(self):  # E: `SiteExtractor.fetch` overrides parent class `Extractor` in an inconsistent manner
+        return 1
+    def size(self) -> int:  # E: `SiteExtractor.size` overrides parent class `Extractor` in an inconsistent manner
+        return 1
+    def count(self):  # E: `SiteExtractor.count` overrides parent class `Extractor` in an inconsistent manner
+        return 1
+"#,
+);
