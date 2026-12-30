@@ -20,7 +20,10 @@ upstream commit `9a18e5519` plus the commits listed here. Every feature has its 
 | 6. Unannotated code | `unannotated_inference.rs` | Return types of calls to unannotated functions are inferred from the arguments. Attribute types join assignments from every method. |
 | Defaults | `auto_config.md` | With no config file, inference uses the `default` preset. Errors are no more severe than under `default`. |
 
-Item 1, the scored probe suite, is not done. The evaluations below used 13 small probes instead.
+Item 1 is [inference-probes/](inference-probes/README.md): 68 probes scored for the fork, upstream,
+pyright and TypeScript. The fork passes 55, upstream 33, pyright 38, and TypeScript 33 of the 60 it
+has counterparts for ([results](inference-probes/RESULTS.md)). The evaluations below used 13 small
+probes instead.
 
 ## Evaluation on real projects
 
