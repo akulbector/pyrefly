@@ -3311,20 +3311,41 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 self.is_subset_partial_typed_dict(got, want)
             }
             (Type::AnonymousTypedDict(got), Type::AnonymousTypedDict(want)) => {
-                // Every key of an anonymous TypedDict is optional, and a key it does not name may
-                // hold any of its field types. So each field of `got` has to fit the same field of
-                // `want`, or else the union of `want`'s field types.
-                let want_value_ty = want.compute_value_type(&self.solver.heap, &self.type_order);
-                all(got.fields.iter(), |(name, got_field)| {
-                    let want_ty = want
-                        .fields
-                        .iter()
-                        .find_map(|(want_name, want_field)| {
-                            (want_name == name).then_some(&want_field.ty)
-                        })
-                        .unwrap_or(&want_value_ty);
-                    self.is_subset_eq(&got_field.ty, want_ty)
-                })
+                // Every key of an anonymous TypedDict is optional, and any key may be written
+                // with any of its field types, as for `dict[str, V]`. So `got` fits `want` when
+                // each of its field types fits the union of `want`'s field types. Comparing a
+                // field with the field of the same name would reject a dict that `dict[str, V]`
+                // accepts.
+                self.is_subset_eq(
+                    &got.compute_value_type(&self.solver.heap, &self.type_order),
+                    &want.compute_value_type(&self.solver.heap, &self.type_order),
+                )
+            }
+            // A dict literal's value type comes from its values, not from a declaration, so a
+            // dict built from one may be passed as `dict[str, X]` for any `X` that all its values
+            // fit, just as the literal itself could be written there. As with TypeScript object
+            // literals, this is unsound only if the receiver then writes a value that does not fit
+            // the literal's own value types. A failed check could leave a placeholder var in `X`
+            // pinned, so `X` must not contain one.
+            (Type::AnonymousTypedDict(td), Type::ClassType(want_dict))
+                if want_dict.is(KnownClass::Dict)
+                    && let [_, want_value] = want_dict.targs().as_slice()
+                    && !want_value.may_contain_placeholder_var()
+                    && self
+                        .is_subset_eq(
+                            &td.compute_value_type(&self.solver.heap, &self.type_order),
+                            want_value,
+                        )
+                        .is_ok() =>
+            {
+                let stdlib = self.type_order.stdlib();
+                self.is_subset_eq(
+                    &self.solver.heap.mk_class_type(stdlib.dict(
+                        self.solver.heap.mk_class_type(stdlib.str().clone()),
+                        want_value.clone(),
+                    )),
+                    want,
+                )
             }
             (Type::AnonymousTypedDict(td), _) => {
                 let stdlib = self.type_order.stdlib();

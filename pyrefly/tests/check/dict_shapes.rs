@@ -135,7 +135,6 @@ def f(c: bool, n: int):
 );
 
 testcase!(
-    bug = "A dict literal's type is invariant in its value type",
     test_dict_literal_passed_to_dict_parameters,
     r#"
 from typing import Any, Mapping
@@ -145,12 +144,12 @@ def takes_mapping(d: Mapping[str, object]) -> None: ...
 def takes_values(d: dict[str, int | str]) -> None: ...
 def f(n: int):
     d = {"id": n, "name": "a"}
-    takes_object(d)  # E: Argument `dict[str, int | str]` is not assignable to parameter `d` with type `dict[str, object]`
+    takes_object(d)
     takes_any(d)
     takes_mapping(d)
     takes_values(d)
     rows = [{"id": n, "name": "a"}]
-    takes_object(rows[0])  # E: Argument `dict[str, int | str]` is not assignable to parameter `d` with type `dict[str, object]`
+    takes_object(rows[0])
     takes_values(rows[0])
 "#,
 );
@@ -158,7 +157,6 @@ def f(n: int):
 // Python code treats a dict as an open mapping. A dict built from a literal accepts any write
 // that `dict[str, V]` accepts, where `V` is the union of the literal's value types.
 testcase!(
-    bug = "A write is checked against the key's type in the literal",
     test_dict_literal_used_as_open_mapping,
     r#"
 import json
@@ -167,8 +165,8 @@ def mutate(d: dict[str, int | None]) -> None:
     d["other"] = 1
 def f(k: str, n: int):
     d = {"id": n, "parent": None}
-    d["parent"] = 5  # E: `Literal[5]` is not assignable to dict key `parent` with type `None`
-    assert_type(d["parent"], None)
+    d["parent"] = 5
+    assert_type(d["parent"], Literal[5])
     d["new_key"] = 1
     d.update({"more": 2})
     d.update(more=3)
@@ -186,13 +184,26 @@ def f(k: str, n: int):
 );
 
 testcase!(
-    bug = "A write is checked against the key's type in the literal",
     test_dict_literal_in_list_used_as_open_mapping,
     r#"
 def f(n: int):
     rows = [{"id": n, "parent": None}]
-    rows[0]["parent"] = n  # E: `int` is not assignable to dict key `parent` with type `None`
+    rows[0]["parent"] = n
     rows[0]["new_key"] = n
     rows.append({"id": n, "parent": n})
+"#,
+);
+
+// A list of dicts built from literals accepts the elements of another such list whenever
+// `dict[str, V]` would, even if a key has a different type in each literal.
+testcase!(
+    test_dict_literal_list_extended_with_other_literals,
+    r#"
+def f(url: str, tbr, missing: None):
+    formats = []
+    formats.append({"url": url, "tbr": tbr})
+    more = []
+    more.append({"url": missing, "tbr": 1})
+    formats.extend(more)
 "#,
 );

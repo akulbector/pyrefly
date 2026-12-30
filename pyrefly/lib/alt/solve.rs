@@ -8370,18 +8370,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                     // An anonymous TypedDict has no required or read-only keys, and its extra
                     // items type is the union of its field types, so any string key can be
-                    // assigned; only the value needs checking.
+                    // assigned; only the value needs checking. Python code treats a dict built
+                    // from a literal as an open mapping, so the value is checked against the union
+                    // of the field types, as for `dict[str, V]`, even when the key has a narrower
+                    // type in the literal. Reads of the key in the same scope see the written
+                    // type, because the assignment narrows it.
                     (Type::AnonymousTypedDict(typed_dict), key)
                         if let Some(field_name) = self.literal_typed_dict_key_name(key) =>
                     {
-                        let field_ty = typed_dict.field(&field_name).map_or_else(
-                            || typed_dict.compute_value_type(self.heap, self),
-                            |field| field.ty.clone(),
-                        );
                         self.check_assign_to_typed_dict_field(
                             &ANONYMOUS_TYPED_DICT,
                             Some(&field_name),
-                            &field_ty,
+                            &typed_dict.compute_value_type(self.heap, self),
                             false,
                             true,
                             value,
