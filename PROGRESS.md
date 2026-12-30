@@ -1,0 +1,56 @@
+# Progress
+
+Status of the work planned in [INTENT.md](INTENT.md), as of 2026-12-30. The `inference` branch is
+upstream commit `9a18e5519` plus the commits listed here. Every feature has its own test file under
+`pyrefly/tests/check/`.
+
+## Done
+
+| Work item | Tests | What it does |
+|---|---|---|
+| 2. Enum narrowing | `enum_narrow.rs` | `in`/`not in` with members; `StrEnum` and `IntEnum` compared with raw values; `.value` and `.name` comparisons; `C(1)` gives the member. |
+| 2. Destructured discriminants | `destructured_narrow.rs` | After `kind, payload = p`, a test on `kind` narrows `payload`, and the reverse. |
+| 2. `in`, `callable`, `hasattr` | `membership_narrow.rs` | `"k" in v` on TypedDict unions; `callable(x)` no longer gives `Never`; options `typed-dict-key-narrowing` and `strict-hasattr-narrowing`. |
+| 2. `typeof` | `type_of.rs` | `typeof[x]` from the bundled `pyrefly_extensions` module. |
+| 3. Facts relating several names | `relational_narrow.rs` | The `a and b` example in INTENT.md reveals `Literal[False]`. Works through `or`, `assert`, early returns, `elif` and `while`. |
+| 4. Correlated values | `correlated_values.rs` | Names assigned together in branches keep their combinations. Narrowing one narrows the others, and operations on them are checked once per combination (at most 4). |
+| 5. Literal preservation | `literal.rs` | `def f[T: Const](x: T)` keeps literal types. `StrEnum`/`IntEnum` members are assignable to their literal values (option `enum-member-literal-compat`). |
+| 5. Per-key dict types | `dict_shapes.rs` | Dict literals keep per-key types after `append`, in list literals, and when joined at a merge. |
+| 5. `Union[*Ts]` | `union_unpack.rs` | `Union[*Ts]` and `Union[*tuple[...]]`. |
+| 6. Unannotated code | `unannotated_inference.rs` | Return types of calls to unannotated functions are inferred from the arguments. Attribute types join assignments from every method. |
+| Defaults | `auto_config.md` | With no config file, inference uses the `default` preset. Errors are no more severe than under `default`. |
+
+Item 1, the scored probe suite, is not done. The evaluations below used 13 small probes instead.
+
+## Evaluation on real projects
+
+Two evaluations compared the branch with upstream on attrs, flask, httpx, rich, black, youtube-dl and
+django. Their reports are not in the repository.
+
+Under `--preset default`, in the second evaluation:
+
+| Project | Upstream errors removed | New errors |
+|---|---|---|
+| django | 144 | 53 |
+| youtube-dl | 91 | 22 |
+
+Most removed errors were upstream false positives. Fixes made after the second evaluation removed
+more of the new errors; that has not been measured again. There were no crashes. Check time under
+`--preset default` is 9% higher on django and 19% higher on youtube-dl. With no config file,
+unannotated projects take about 3 times as long as upstream's `basic` fallback, which is about what
+upstream costs with `--preset default`.
+
+## Known problems
+
+- Attributes set to `None` before their real value still give errors (upstream and pyright do too).
+- Overrides of base methods whose body is `pass` give bad-override errors (upstream reports about
+  1,100 of these on youtube-dl).
+- A class-level default value fixes an attribute's type.
+- A second dict literal with different keys stored into the same empty `{}` gives an error.
+- A dict key that no literal names reads as `Any`, so a misspelled key is not reported.
+- `pyrefly_extensions` exists only for the type checker. Code must import it under `TYPE_CHECKING`.
+- Nested unpacking (`kind, (x, y) = p`) and names unpacked before a loop do not narrow.
+- Correlated values are not used for call argument lists.
+- Call-site inference does not cross modules.
+- Worst-case generated files check 2 to 2.5 times slower because of the clause and correlation
+  analyses. Real projects show no measurable difference.
