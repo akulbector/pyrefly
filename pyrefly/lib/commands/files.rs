@@ -152,21 +152,21 @@ pub(crate) fn add_config_errors(
     }
 }
 
-/// Gets a project config for the current directory, overriding with the given
-/// [`ConfigOverrideArgs`].
+/// Gets a project config for `dir` (the current directory in project mode), overriding with the
+/// given [`ConfigOverrideArgs`].
 ///
 /// This does not do any glob processing like
 /// [`get_globs_and_config_for_project`], which can use the given `args` and found
 /// config to determine the right globs to check. It also does not block the use of
 /// a config with a build system in project type checking mode, but should be done
 /// by [`FilesArgs::resolve`].
-fn get_project_config_for_current_dir(
+fn get_project_config_for_dir(
+    current_dir: &Path,
     args: ConfigOverrideArgs,
     wrapper: Option<ConfigConfigurerWrapper>,
-) -> anyhow::Result<(ArcId<ConfigFile>, Vec<ConfigError>)> {
-    let current_dir = std::env::current_dir().context("cannot identify current dir")?;
+) -> (ArcId<ConfigFile>, Vec<ConfigError>) {
     let config_finder = default_config_finder_with_overrides(args.clone(), false, wrapper);
-    let (config, mut errors) = match config_finder.directory(&current_dir) {
+    let (config, mut errors) = match config_finder.directory(current_dir) {
         Some(config) => (config, Vec::new()),
         None => {
             // No marker found upward. Run the synthesized config through the
@@ -178,18 +178,18 @@ fn get_project_config_for_current_dir(
             // a nearby mypy.ini / pyrightconfig.json would be migrated for
             // file mode but ignored here.
             let mut synthesized =
-                ConfigFile::init_at_root(&current_dir, &ProjectLayout::new(&current_dir), false);
+                ConfigFile::init_at_root(current_dir, &ProjectLayout::new(current_dir), false);
             apply_unconfigured_resolver_if_applicable(
                 &mut synthesized,
-                Some(&current_dir),
+                Some(current_dir),
                 UnconfiguredOverride::Auto,
             );
             // Keep configuration warnings, such as interpreter-discovery failures, user-facing.
-            args.override_config_at(synthesized, Some(&current_dir))
+            args.override_config_at(synthesized, Some(current_dir))
         }
     };
     errors.append(&mut config_finder.errors());
-    Ok((config, errors))
+    (config, errors)
 }
 
 pub(crate) fn get_config_finder_for_snippet(
@@ -233,8 +233,9 @@ fn get_globs_and_config_for_project(
             (config, errors, None)
         }
         None => {
+            let current_dir = std::env::current_dir().context("cannot identify current dir")?;
             let (config, errors) =
-                get_project_config_for_current_dir(args.clone(), wrapper.clone())?;
+                get_project_config_for_dir(&current_dir, args.clone(), wrapper.clone());
             (config, errors, wrapper)
         }
     };
@@ -822,7 +823,36 @@ impl FilesArgs {
 
 #[cfg(test)]
 mod tests {
+    use enum_iterator::all;
+    use pyrefly_config::error_kind::ErrorKind;
+
     use super::*;
+
+    /// With no config file, an explicit `--preset` replaces the no-config fallback entirely: its
+    /// severities and inference settings are the preset's, not the fallback's.
+    #[test]
+    fn test_cli_preset_wins_over_unconfigured_fallback() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let root = tempdir.path();
+        let path = ModulePath::filesystem(root.join("a.py"));
+        let config = |preset: &str| {
+            let args = ConfigOverrideArgs::try_parse_from(["pyrefly", "--preset", preset]).unwrap();
+            let (config, _) = get_project_config_for_dir(root, args, None);
+            assert_eq!(
+                config.source,
+                ConfigSource::Synthetic(Some(root.to_path_buf()))
+            );
+            config
+        };
+        // The fallback caps severities at the default preset's, so `default` shows whether the
+        // fallback's severities leak through.
+        let errors = config("default").errors(&path);
+        for kind in all::<ErrorKind>() {
+            assert_eq!(errors.severity(kind), kind.default_severity(), "{kind:?}");
+        }
+        // The fallback checks unannotated functions, which `basic` does not.
+        assert!(!config("basic").check_unannotated_defs(&path));
+    }
 
     #[test]
     fn test_exclude_scripts() {
