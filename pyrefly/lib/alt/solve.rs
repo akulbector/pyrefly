@@ -8368,20 +8368,27 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             }
                         }
                     }
-                    // An anonymous TypedDict has no required or read-only keys, and its extra
-                    // items type is the union of its field types, so any string key can be
-                    // assigned; only the value needs checking. Python code treats a dict built
-                    // from a literal as an open mapping, so the value is checked against the union
-                    // of the field types, as for `dict[str, V]`, even when the key has a narrower
-                    // type in the literal. Reads of the key in the same scope see the written
-                    // type, because the assignment narrows it.
+                    // An anonymous TypedDict has no required or read-only keys, so any string
+                    // key can be assigned; only the value needs checking. Python code treats a
+                    // dict built from a literal as an open mapping, so a value for a key that the
+                    // literal names is checked against the union of the field types, as for
+                    // `dict[str, V]`, even when the key has a narrower type in the literal. A key
+                    // that the literal does not name accepts any value, since code often adds
+                    // keys of other types later, and reads of such a key give `Any` (see
+                    // `subscript_infer_for_type_with_key_present_inner`). Reads of the key in the
+                    // same scope see the written type, because the assignment narrows it.
                     (Type::AnonymousTypedDict(typed_dict), key)
                         if let Some(field_name) = self.literal_typed_dict_key_name(key) =>
                     {
+                        let field_ty = if typed_dict.field(&field_name).is_some() {
+                            typed_dict.compute_value_type(self.heap, self)
+                        } else {
+                            self.heap.mk_any_implicit()
+                        };
                         self.check_assign_to_typed_dict_field(
                             &ANONYMOUS_TYPED_DICT,
                             Some(&field_name),
-                            &typed_dict.compute_value_type(self.heap, self),
+                            &field_ty,
                             false,
                             true,
                             value,

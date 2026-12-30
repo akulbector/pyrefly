@@ -271,11 +271,10 @@ def f(flag: bool) -> None:
 
     bins["b"] = {"xs": []}
 
-    # The concrete branch keeps the inner literal on the regular dict path rather than
-    # the lone-bare-partial anonymous TypedDict path, but the empty list is not pinned
-    # through this mixed flow hint.
-    reveal_type(bins["b"])  # E: revealed type: dict[str, list[int] | list[Unknown]]
-    reveal_type(bins["b"]["xs"])  # E: revealed type: list[int] | list[Unknown]
+    # `bins` does not name the key "b", so the written literal gets no hint and the empty
+    # list is not pinned.
+    reveal_type(bins["b"])  # E: revealed type: dict[str, list[Unknown]]
+    reveal_type(bins["b"]["xs"])  # E: revealed type: list[Unknown]
 "#,
 );
 

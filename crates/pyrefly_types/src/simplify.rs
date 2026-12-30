@@ -454,9 +454,9 @@ fn collapse_literals(
 }
 
 /// Join the anonymous TypedDicts in a union into one anonymous TypedDict, so that each key keeps
-/// the union of its types in the joined dicts. Every key of an anonymous TypedDict is optional,
-/// and a key that it does not name may hold any of its field types, so a key that only some of
-/// the dicts name gets the value types of the others too. A join with more than
+/// the union of its types in the dicts that name it. A dict that does not name a key adds nothing
+/// to its type: as for a single literal, which keeps the type of each key it names, the join
+/// assumes that a key holds the values that the literals give it. A join with more than
 /// `ANONYMOUS_TYPED_DICT_MAX_ITEMS` keys is promoted to `dict[str, V]`, where `V` is the union of
 /// all field types.
 fn join_anonymous_typed_dicts(
@@ -481,15 +481,15 @@ fn join_anonymous_typed_dicts(
         _ => true,
     });
     let union = |tys: Vec<Type>| unions_internal(tys, env, Some(stdlib), Some(enum_members), heap);
-    let value_tys: Vec<Type> = dicts
-        .iter()
-        .map(|inner| inner.compute_value_type(heap, env))
-        .collect();
     let mut names: SmallSet<&Name> = SmallSet::new();
     for inner in &dicts {
         names.extend(inner.fields.iter().map(|(name, _)| name));
     }
     let joined = if names.len() > ANONYMOUS_TYPED_DICT_MAX_ITEMS {
+        let value_tys = dicts
+            .iter()
+            .map(|inner| inner.compute_value_type(heap, env))
+            .collect();
         heap.mk_class_type(stdlib.dict(stdlib.str().clone().to_type(), union(value_tys)))
     } else {
         let fields = names
@@ -501,10 +501,8 @@ fn join_anonymous_typed_dicts(
                     ty: union(
                         fields
                             .iter()
-                            .zip(&value_tys)
-                            .map(|(field, value_ty)| {
-                                field.map_or_else(|| value_ty.clone(), |field| field.ty.clone())
-                            })
+                            .flatten()
+                            .map(|field| field.ty.clone())
                             .collect(),
                     ),
                     required: fields.iter().all(|field| field.is_some_and(|f| f.required)),

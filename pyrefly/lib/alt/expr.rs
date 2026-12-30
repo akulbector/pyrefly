@@ -4600,14 +4600,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                 }
                 Type::AnonymousTypedDict(typed_dict) => {
-                    // Every key of an anonymous TypedDict is optional and its extra items type is
-                    // the union of its field types, so an unknown key is not an error.
+                    // Every key of an anonymous TypedDict is optional, so an unknown key is not an
+                    // error. A key that the literals do not name may have been added by code that
+                    // is not followed here, such as `update()`, with a value of any type, so it
+                    // reads as `Any`. Any other string reads as the union of the field types.
                     let value_ty = typed_dict.compute_value_type(self.heap, self);
                     self.distribute_over_union(&slice_ty, |ty| {
                         match self.literal_typed_dict_key_name(ty) {
-                            Some(key_name) => typed_dict
-                                .field(&key_name)
-                                .map_or_else(|| value_ty.clone(), |field| field.ty.clone()),
+                            Some(key_name) => typed_dict.field(&key_name).map_or_else(
+                                || self.heap.mk_any_implicit(),
+                                |field| field.ty.clone(),
+                            ),
                             None
                                 if self.is_subset_eq(
                                     ty,

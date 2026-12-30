@@ -118,8 +118,6 @@ def f(c: bool):
 "#,
 );
 
-// A key that only one of the joined literals has may hold any value of the other literal,
-// because a dict literal does not stop other keys from being added later.
 testcase!(
     test_dict_literals_with_different_keys_joined,
     r#"
@@ -130,7 +128,7 @@ def f(c: bool, n: int):
     else:
         d = {"id": n}
     assert_type(d["id"], int)
-    assert_type(d["name"], str | int)
+    assert_type(d["name"], str)
 "#,
 );
 
@@ -155,7 +153,8 @@ def f(n: int):
 );
 
 // Python code treats a dict as an open mapping. A dict built from a literal accepts any write
-// that `dict[str, V]` accepts, where `V` is the union of the literal's value types.
+// that `dict[str, V]` accepts, where `V` is the union of the literal's value types, and any value
+// for a key that the literal does not name.
 testcase!(
     test_dict_literal_used_as_open_mapping,
     r#"
@@ -179,7 +178,8 @@ def f(k: str, n: int):
     mutate(d)
     del d[k]
     del d["id"]
-    d["bad"] = "s"  # E: `Literal['s']` is not assignable to dict key `bad` with type `int | None`
+    d["parent"] = "s"  # E: `Literal['s']` is not assignable to dict key `parent` with type `int | None`
+    d["label"] = "s"
 "#,
 );
 

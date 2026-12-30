@@ -2394,11 +2394,11 @@ x: str = foo()["a"]
 testcase!(
     test_anonymous_typed_dict_none_var_pinning,
     r#"
-from typing import assert_type
+from typing import Any, assert_type
 x = { "foo": None }
 x["foo"] = 1
-# currently extra_items does not use the var, but we could
-assert_type(x["bar"], int | None)
+# A key that the literal does not name may have been added with a value of any type.
+assert_type(x["bar"], Any)
 "#,
 );
 
@@ -3426,9 +3426,10 @@ def homogeneous(k: str) -> None:
 testcase!(
     test_anonymous_typed_dict_hint_checks_dict_literal_values,
     r#"
+# A key that the literal does not name accepts any value.
 def new_key() -> None:
     d = {"a": {"x": 1}}
-    d["b"] = {"y": "s"}  # E: `Literal['s']` is not assignable to dict value type `int`
+    d["b"] = {"y": "s"}
 
 def existing_key() -> None:
     d = {"a": {"x": 1}}
