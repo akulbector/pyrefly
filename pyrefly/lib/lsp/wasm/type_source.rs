@@ -241,7 +241,7 @@ mod impl_ {
         let definition = only_definition(bindings, idx)?;
         match bindings.get(definition) {
             Binding::NameAssign(na)
-                if let FirstUse::UsedBy(use_idx) = na.first_use
+                if let FirstUse::UsedBy { first: use_idx, .. } = na.first_use
                     && answers.inferred_from_first_use(bindings.idx_to_key(definition).range()) =>
             {
                 let use_range = bindings.idx_to_key(use_idx).range();

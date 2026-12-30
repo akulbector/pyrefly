@@ -3746,53 +3746,79 @@ impl<'a> BindingsBuilder<'a> {
         let (chain_end_idx, partial_type_info) =
             self.follow_to_partial_type(deferred.lookup_result_idx);
 
-        let (target_idx, forward_to_first_use) =
-            if let Some((def_idx, first_use)) = partial_type_info {
-                // Determine side effects based on usage and first_use state.
-                if deferred.usage.is_static() {
-                    self.mark_does_not_pin_if_first_use(def_idx);
-                } else if deferred.usage.may_pin_partial_type() {
-                    // Normal reads: if this is the first use, mark it.
-                    if matches!(first_use, FirstUse::Undetermined)
-                        && let Some(current_idx) = deferred.usage.current_idx()
+        let (target_idx, forward_to_first_use) = if let Some(def_idx) = partial_type_info {
+            // The binding that a normal read is part of, which may pin the partial type.
+            // Partial answers are visible in the frame that checks the RHS. The receiver
+            // itself is still read in the original assignment's frame.
+            let user = deferred
+                .usage
+                .current_idx()
+                .filter(|_| deferred.usage.may_pin_partial_type())
+                .map(|current_idx| match self.idx_to_binding(current_idx) {
+                    Some(Binding::AssignToAttribute(store))
+                        if let Some(effect) = store.effect
+                            && !store.attr.value.range().contains_range(read_range) =>
                     {
-                        // Partial answers are visible in the frame that checks the RHS. The
-                        // receiver itself is still read in the original assignment's frame.
-                        let owner = match self.idx_to_binding(current_idx) {
-                            Some(Binding::AssignToAttribute(store))
-                                if let Some(effect) = store.effect
-                                    && !store.attr.value.range().contains_range(read_range) =>
-                            {
-                                effect
-                            }
-                            _ => current_idx,
-                        };
-                        self.mark_first_use(def_idx, owner);
+                        effect
                     }
-                }
-                // Non-pinning reads leave first_use as Undetermined so that the next
-                // semantic read can still become the first use for pinning.
-                // A partial type read forwards to the NameAssign, or to the join it reads the
-                // NameAssign through, whose definition the solver looks up.
-                if chain_end_idx != def_idx {
-                    self.first_use_joins.insert(chain_end_idx, def_idx);
-                }
-                (chain_end_idx, true)
-            } else {
-                // A read's target is the end of its lookup's forward chain, but not past a
-                // definition: one whose binding takes its value from another key, such as a
-                // comprehension's target, is still where the name is set.
-                let mut target = deferred.lookup_result_idx;
-                while target != chain_end_idx
-                    && !matches!(self.idx_to_key(target), Key::Definition(_))
-                    && let Some(next) = self
-                        .idx_to_binding(target)
-                        .and_then(Binding::forward_target)
+                    _ => current_idx,
+                });
+            // A statement that only calls a method on this read, such as `x.append(1)`.
+            let method_call = user.filter(|&user| match self.idx_to_binding(user) {
+                Some(Binding::StmtExpr(e, _))
+                    if let Expr::Call(call) = &**e
+                        && let Expr::Attribute(attr) = &*call.func =>
                 {
-                    target = next;
+                    attr.value.range() == read_range
                 }
-                (target, false)
-            };
+                _ => false,
+            });
+            if let Some(Binding::NameAssign(na)) = self.idx_to_binding_mut(def_idx) {
+                match &mut na.first_use {
+                    FirstUse::Undetermined if deferred.usage.is_static() => {
+                        na.first_use = FirstUse::DoesNotPin;
+                    }
+                    FirstUse::Undetermined if let Some(user) = user => {
+                        na.first_use = FirstUse::UsedBy {
+                            first: user,
+                            later_calls: Vec::new(),
+                            ended: false,
+                        };
+                    }
+                    FirstUse::UsedBy {
+                        later_calls,
+                        ended: ended @ false,
+                        ..
+                    } => match method_call {
+                        Some(user) => later_calls.push(user),
+                        None => *ended = true,
+                    },
+                    _ => {}
+                }
+            }
+            // Non-pinning reads leave first_use as Undetermined so that the next
+            // semantic read can still become the first use for pinning.
+            // A partial type read forwards to the NameAssign, or to the join it reads the
+            // NameAssign through, whose definition the solver looks up.
+            if chain_end_idx != def_idx {
+                self.first_use_joins.insert(chain_end_idx, def_idx);
+            }
+            (chain_end_idx, true)
+        } else {
+            // A read's target is the end of its lookup's forward chain, but not past a
+            // definition: one whose binding takes its value from another key, such as a
+            // comprehension's target, is still where the name is set.
+            let mut target = deferred.lookup_result_idx;
+            while target != chain_end_idx
+                && !matches!(self.idx_to_key(target), Key::Definition(_))
+                && let Some(next) = self
+                    .idx_to_binding(target)
+                    .and_then(Binding::forward_target)
+            {
+                target = next;
+            }
+            (target, false)
+        };
 
         let binding = if forward_to_first_use {
             Binding::ForwardToFirstUse(target_idx)
@@ -3876,13 +3902,9 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Follow Forward chains to find a NameAssign with partial type support.
     ///
-    /// Returns (target_idx, Some((def_idx, first_use))) if a NameAssign with
-    /// `def_idx.is_some()` is found, where `target_idx` is the key a read of it forwards to, or
-    /// (default_idx, None) otherwise.
-    fn follow_to_partial_type(
-        &self,
-        start_idx: Idx<Key>,
-    ) -> (Idx<Key>, Option<(Idx<Key>, FirstUse)>) {
+    /// Returns (target_idx, Some(def_idx)) if a NameAssign with `def_idx.is_some()` is found,
+    /// where `target_idx` is the key a read of it forwards to, or (default_idx, None) otherwise.
+    fn follow_to_partial_type(&self, start_idx: Idx<Key>) -> (Idx<Key>, Option<Idx<Key>>) {
         let mut current = start_idx;
         let mut anchor = start_idx;
         let mut steps = 0u64;
@@ -3897,10 +3919,7 @@ impl<'a> BindingsBuilder<'a> {
         loop {
             match self.idx_to_binding(current) {
                 Some(Binding::NameAssign(na)) if na.def_idx.is_some() => {
-                    return (
-                        join.unwrap_or(current),
-                        Some((current, na.first_use.clone())),
-                    );
+                    return (join.unwrap_or(current), Some(current));
                 }
                 // A loop that only writes facets preserves the entering definition. Unless
                 // we find a partial type, the read still sees the head and its facet writes.
@@ -4047,25 +4066,6 @@ impl<'a> BindingsBuilder<'a> {
             }
             false
         })
-    }
-
-    /// Mark a NameAssign as used by a specific binding for first-use pinning.
-    fn mark_first_use(&mut self, def_idx: Idx<Key>, user_idx: Idx<Key>) {
-        if let Some(Binding::NameAssign(na)) = self.idx_to_binding_mut(def_idx) {
-            na.first_use = FirstUse::UsedBy(user_idx);
-        }
-    }
-
-    /// Mark a NameAssign as DoesNotPin if it's still Undetermined.
-    ///
-    /// This is used when looking up names in static type contexts or for narrowing,
-    /// where we don't want to pin partial types. Should be called after `lookup_name`.
-    fn mark_does_not_pin_if_first_use(&mut self, def_idx: Idx<Key>) {
-        if let Some(Binding::NameAssign(na)) = self.idx_to_binding_mut(def_idx)
-            && matches!(na.first_use, FirstUse::Undetermined)
-        {
-            na.first_use = FirstUse::DoesNotPin;
-        }
     }
 
     pub(crate) fn bind_definition(

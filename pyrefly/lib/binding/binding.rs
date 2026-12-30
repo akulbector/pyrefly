@@ -2758,9 +2758,15 @@ pub(crate) enum FirstUse {
     /// We encountered the first use, and it does not pin the type (so we should force
     /// all placeholder variables to default values).
     DoesNotPin,
-    /// This binding is the first use, we should calculate it to get first-use based
-    /// inference.
-    UsedBy(Idx<Key>),
+    /// `first` is the first use, we should calculate it to get first-use based inference.
+    /// `later_calls` are the statements that call a method on the name, such as
+    /// `x.append("a")`, after the first use and before any other use. Their arguments add to the
+    /// type that the first use gives. `ended` holds once another use has been seen.
+    UsedBy {
+        first: Idx<Key>,
+        later_calls: Vec<Idx<Key>>,
+        ended: bool,
+    },
 }
 
 /// A phi node for a name defined above a loop that the loop may reassign.

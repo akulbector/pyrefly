@@ -34,14 +34,16 @@ def f(k: str, n: int):
 "#,
 );
 
-// The values of a later literal are checked against the dict's value type, as for
-// `dict[str, V]`, so a later literal may give a key another type the dict already holds.
+// After another use of the list, the values of a later literal are checked against the dict's
+// value type, as for `dict[str, V]`, so a later literal may give a key another type the dict
+// already holds.
 testcase!(
     test_later_dict_literal_appended_to_list,
     r#"
 def f(n: int):
     frags = []
     frags.append({"first": n, "flag": None})
+    print(frags)
     frags.append({"first": n, "flag": n})
     frags.append({"first": n, "extra": n})
     frags.append({"first": "s"})  # E: `Literal['s']` is not assignable to dict value type `int | None`

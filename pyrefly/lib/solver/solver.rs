@@ -849,6 +849,13 @@ impl Solver {
         )
     }
 
+    /// Replace the answer of `var`, a partial variable of an empty container, with `ty`, which
+    /// also holds the values that uses after the first one give it (see
+    /// `AnswersSolver::solve_binding_with_first_use_pinning`).
+    pub(crate) fn widen_first_use_answer(&self, var: Var, ty: Type) {
+        self.variables.lock().update(var, Variable::answer(ty));
+    }
+
     /// Returns true if the given type is a Var that points to a partial variable.
     pub(crate) fn is_partial(&self, ty: &Type) -> bool {
         if let Type::Var(v) = ty {

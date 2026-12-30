@@ -3382,12 +3382,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             && self.solver().config.infer_with_first_use
             && na.def_idx.is_some()
             && na.annotation.is_none()
-            && let FirstUse::UsedBy(first_use_idx) = &na.first_use
+            && let FirstUse::UsedBy {
+                first, later_calls, ..
+            } = &na.first_use
         {
             self.solve_binding_with_first_use_pinning(
                 binding,
                 na.def_idx.unwrap(),
-                *first_use_idx,
+                *first,
+                later_calls,
                 errors,
             )
         } else {
@@ -3479,6 +3482,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         binding: &Binding,
         def_idx: Idx<Key>,
         first_use_idx: Idx<Key>,
+        later_calls: &[Idx<Key>],
         errors: &ErrorCollector,
     ) -> TypeInfo {
         // Step 1: Compute raw TypeInfo (Vars unpinned)
@@ -3522,7 +3526,38 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             self.binding_to_type_info(first_use_binding, &self.error_swallower())
         });
 
-        // Step 5: Remove the partial answer, we've finished with it, and proceed to
+        // Step 5: Each method call that follows the first use with no other use in between,
+        // such as a second `append`, is evaluated against a fresh copy of the partial types.
+        // A value that it gives a variable that the first use solved widens the variable's
+        // answer, unless the answer already holds it, so the container may hold the values of
+        // all these calls. A variable that the first use left unsolved stays so, and becomes
+        // `Any` when it is pinned. Each call is evaluated once more here, so the cost stays
+        // linear in the number of calls.
+        let vars = type_info.ty().collect_maybe_placeholder_vars();
+        for &call in later_calls {
+            let fresh = self
+                .without_tracing(|| self.binding_to_type_info(binding, &self.error_swallower()));
+            let fresh_vars = fresh.ty().collect_maybe_placeholder_vars();
+            self.store_partial_answer(def_idx, Arc::new(fresh));
+            let _ = self.without_tracing(|| {
+                self.binding_to_type_info(self.bindings().get(call), &self.error_swallower())
+            });
+            for (&var, fresh_var) in vars.iter().zip(fresh_vars) {
+                let mut added = fresh_var.to_type(self.heap);
+                self.expand_mut(&mut added);
+                let mut current = var.to_type(self.heap);
+                self.expand_mut(&mut current);
+                if !self.solver().is_partial(&added)
+                    && !self.solver().is_partial(&current)
+                    && !self.is_subset_eq(&added, &current)
+                {
+                    self.solver()
+                        .widen_first_use_answer(var, self.union(current, added));
+                }
+            }
+        }
+
+        // Step 6: Remove the partial answer, we've finished with it, and proceed to
         // pinning as usual before we expose this result as an answer.
         self.clear_partial_answer(def_idx);
         type_info

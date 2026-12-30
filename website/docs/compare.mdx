@@ -68,7 +68,7 @@ accepted differences rather than in matching output.
 
 Different type checkers have a different interpretation of what "strictness" means, and what the default strictness should be. [How different checkers handle empty containers](https://pyrefly.org/blog/container-inference-comparison/) is a clear example of this, given `x = []` followed by `x.append(1)`, mypy and
 Pyrefly infer the element type from that first use and flag a later
-`x.append("two")`, while Pyright infers `list[Any]` and reports nothing.
+`x.append("two")` (Pyrefly only after another use of `x`), while Pyright infers `list[Any]` and reports nothing.
 Pyrefly's behavior here can be adjusted using the
 [`infer-with-first-use`](configuration.mdx#infer-with-first-use) config.
 

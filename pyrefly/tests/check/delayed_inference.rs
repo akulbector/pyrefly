@@ -1024,15 +1024,14 @@ def f(x: Sequence[object] | None):
 // The method calls on an empty container that follow its first use, with no other use of the
 // container in between, add their values to the type that the first use gives it.
 testcase!(
-    bug = "Only the first use determines the element type",
     test_first_use_with_later_method_calls,
     r#"
 from typing import assert_type
 def later_appends(n: int) -> None:
     items = []
     items.append(n)
-    items.append("a")  # E: Argument `Literal['a']` is not assignable to parameter `object` with type `int` in function `list.append`
-    assert_type(items, list[int])
+    items.append("a")
+    assert_type(items, list[int | str])
 def read_in_between(n: int) -> None:
     items = []
     items.append(n)
@@ -1043,7 +1042,7 @@ def branches(c: bool, n: int) -> None:
     if c:
         items.append(n)
     else:
-        items.append("a")  # E: Argument `Literal['a']` is not assignable to parameter `object` with type `int` in function `list.append`
+        items.append("a")
 def values_that_fit(n: int, x) -> None:
     items = []
     items.append(n)
@@ -1053,7 +1052,7 @@ def values_that_fit(n: int, x) -> None:
 def sets(n: int) -> None:
     s = set()
     s.add(n)
-    s.add("a")  # E: Argument `Literal['a']` is not assignable to parameter `element` with type `int` in function `set.add`
-    assert_type(s, set[int])
+    s.add("a")
+    assert_type(s, set[int | str])
 "#,
 );
