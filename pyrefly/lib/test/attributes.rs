@@ -5527,8 +5527,7 @@ testcase!(
     test_unknown_attribute_type_untyped_call,
     TestEnv::new().enable_unknown_attribute_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 class C:
     def __init__(self) -> None:
@@ -5540,8 +5539,7 @@ testcase!(
     test_unknown_attribute_type_class_body_untyped_call,
     TestEnv::new().enable_unknown_attribute_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 class C:
     x = untyped(1)  # E: implicitly inferred to be `Any`
@@ -5576,8 +5574,7 @@ testcase!(
     test_unknown_attribute_type_not_suppressed_by_implicit_any,
     TestEnv::new().enable_unknown_attribute_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 class C:
     def __init__(self) -> None:
@@ -5604,8 +5601,7 @@ testcase!(
         .enable_unknown_variable_type_error()
         .enable_unknown_attribute_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 # With both rules enabled, a class-body attribute is reported ONLY by
 # unknown-attribute-type, not unknown-variable-type (the class-body guard on
@@ -5623,8 +5619,7 @@ testcase!(
         .enable_unknown_variable_type_error()
         .enable_unknown_attribute_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 class C:
     a, b = untyped(1)  # E: implicitly inferred to be `Any`  # E: implicitly inferred to be `Any`
@@ -5644,7 +5639,7 @@ testcase!(
     test_unknown_attribute_type_class_body_other_bindings_no_error,
     TestEnv::one(
         "m",
-        "def untyped(x):\n    return x\nvalue = untyped(1)  # E: The type of `value` is unknown\n",
+        "untyped = lambda x: x\nvalue = untyped(1)  # E: The type of `value` is unknown\n",
     )
     .enable_unknown_variable_type_error()
     .enable_unknown_attribute_type_error(),
@@ -5669,8 +5664,7 @@ testcase!(
         .enable_unknown_variable_type_error()
         .enable_unknown_attribute_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 class C:
     try:

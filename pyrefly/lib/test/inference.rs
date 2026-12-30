@@ -862,8 +862,7 @@ testcase!(
     test_unknown_variable_type,
     TestEnv::new().enable_unknown_variable_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 y = untyped(1)  # E: The type of `y` is unknown
 "#,
@@ -893,8 +892,7 @@ testcase!(
     test_unknown_variable_type_not_suppressed_by_implicit_any,
     TestEnv::new().enable_unknown_variable_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 # pyrefly: ignore[implicit-any]
 y = untyped(1)  # E: The type of `y` is unknown
@@ -929,8 +927,7 @@ testcase!(
     test_unknown_variable_type_other_targets,
     TestEnv::new().enable_unknown_variable_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 def f() -> None:
     a = untyped(1)  # E: The type of `a` is unknown
@@ -949,8 +946,7 @@ testcase!(
     test_unknown_variable_type_only_names,
     TestEnv::new().enable_unknown_variable_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 def f(xs: list[int], o: object) -> None:
     for k, v in untyped(1):  # E: The type of `k` is unknown  # E: The type of `v` is unknown
@@ -968,8 +964,7 @@ testcase!(
     test_unknown_variable_type_other_targets_annotated_no_error,
     TestEnv::new().enable_unknown_variable_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 def f() -> None:
     b: int
@@ -1401,8 +1396,7 @@ testcase!(
         .enable_partially_unknown_type_error()
         .enable_unknown_variable_type_error(),
     r#"
-def untyped(p):
-    return p
+untyped = lambda p: p  # E: The type of `untyped` is partially unknown
 
 v = [untyped(1)]  # E: The type of `v` is partially unknown; it contains an implicit `Any`
 w = untyped(1)  # E: The type of `w` is unknown; it is inferred as an implicit `Any`
@@ -1528,8 +1522,7 @@ testcase!(
     test_partially_unknown_argument_type,
     TestEnv::new().enable_partially_unknown_type_error(),
     r#"
-def untyped(p):
-    return p
+untyped = lambda p: p  # E: The type of `untyped` is partially unknown
 
 def takes(x: object) -> None: ...
 
@@ -1544,8 +1537,7 @@ testcase!(
     test_partially_unknown_attribute,
     TestEnv::new().enable_partially_unknown_type_error(),
     r#"
-def untyped(p):
-    return p
+untyped = lambda p: p  # E: The type of `untyped` is partially unknown
 
 class C:
     x = [untyped(1)]  # E: This expression's type is partially unknown; it contains an implicit `Any`. Please provide an explicit type annotation.
@@ -1606,8 +1598,7 @@ testcase!(
     r#"
 from typing import Callable
 
-def untyped(p):
-    return p
+untyped = lambda p: p  # E: The type of `untyped` is partially unknown
 
 def g():
     return [untyped(1)]  # E: The type of the returned value is partially unknown; it contains an implicit `Any`

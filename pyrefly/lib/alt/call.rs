@@ -3564,8 +3564,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             };
         let (mut ty, specialization_errors, return_type_errors, argmap, _, overload_table) =
             chosen_res;
+        // Only a call in the source is inferred. A call that the checker makes, as when it applies
+        // a decorator, passes types instead of expressions and keeps its usual result, so that an
+        // untyped decorator still keeps the decorated function's signature.
         if ty.contains_implicit_any()
             && !chosen_call_errors.has_hard()
+            && args.iter().all(|arg| {
+                !matches!(
+                    arg,
+                    CallArg::Arg(CallValue::Plain(TypeOrExpr::Type(..)))
+                        | CallArg::Star(CallValue::Plain(TypeOrExpr::Type(..)), _)
+                )
+            })
             && let Some(FunctionKind::Def(func)) = callable_name
             && let Some(inferred) = self.call_site_return_type(
                 func,

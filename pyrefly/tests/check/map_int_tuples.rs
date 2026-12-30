@@ -759,8 +759,7 @@ def consume[Shapes: IntTuples](
     *values: *MapIntTuples[lambda S: Box[S], Shapes],
 ) -> Shapes: ...
 
-def untyped(value):
-    return value
+untyped = lambda value: value
 
 def check(
     wrong: Other[IntTuple[2]],

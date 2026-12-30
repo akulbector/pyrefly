@@ -987,8 +987,7 @@ def g(x: int, y: int) -> int: ...
 def g(x: str, y: int) -> str: ...
 def g(x: int | str, y: int) -> int | str: ...
 
-def untyped(v):
-    return v
+untyped = lambda v: v
 
 reveal_type(partial(g, untyped(1)))  # E: revealed type: Overload[ (y: int) -> int (y: int) -> str ]  # E: The type of this argument is unknown
 "#,
@@ -1278,8 +1277,7 @@ testcase!(
     r#"
 from functools import partial, Placeholder
 
-def untyped(v):
-    return v
+untyped = lambda v: v
 
 def f(x: int, y: int) -> int: ...
 

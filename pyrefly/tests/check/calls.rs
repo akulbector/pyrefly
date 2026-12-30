@@ -1787,8 +1787,7 @@ testcase!(
     test_unknown_argument_type,
     TestEnv::new().enable_unknown_argument_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 def f(n: int) -> None: ...
 
@@ -1809,8 +1808,7 @@ f(1)
 testcase!(
     test_unknown_argument_type_disabled_no_error,
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 def f(n: int) -> None: ...
 
@@ -1825,8 +1823,7 @@ testcase!(
     test_unknown_argument_type_keyword,
     TestEnv::new().enable_unknown_argument_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 def f(n: int) -> None: ...
 
@@ -1840,8 +1837,7 @@ testcase!(
     r#"
 from typing import overload
 
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 @overload
 def f(n: int) -> int: ...
@@ -1858,8 +1854,7 @@ testcase!(
     test_unknown_argument_type_not_suppressed_by_implicit_any,
     TestEnv::new().enable_unknown_argument_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 def f(n: int) -> None: ...
 
@@ -1872,8 +1867,7 @@ testcase!(
     test_unknown_argument_type_args_unpack,
     TestEnv::new().enable_unknown_argument_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 def f(n: int) -> None: ...
 
@@ -1885,8 +1879,7 @@ testcase!(
     test_unknown_argument_type_kwargs_unpack,
     TestEnv::new().enable_unknown_argument_type_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 def f(n: int) -> None: ...
 

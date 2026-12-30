@@ -1240,8 +1240,7 @@ testcase!(
     test_no_any_return_implicit,
     crate::test::util::TestEnv::new().enable_no_any_return_implicit_error(),
     r#"
-def get_implicit_any(x):
-    return x
+get_implicit_any = lambda x: x
 
 def f() -> int:
     return get_implicit_any(3)  # E: Returning implicit Any from function declared to return "int"
@@ -1278,8 +1277,7 @@ testcase!(
     r#"
 from typing import Any
 
-def get_implicit_any(x):
-    return x
+get_implicit_any = lambda x: x
 
 def f() -> None:
     x = get_implicit_any(3)
@@ -1365,8 +1363,7 @@ testcase!(
     r#"
 from typing import Any
 
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 type Return = str | Any
 
@@ -1470,8 +1467,7 @@ testcase!(
     test_no_any_return_implicit_parent_activates_error,
     crate::test::util::TestEnv::new().enable_no_any_return_error(),
     r#"
-def get_implicit_any(x):
-    return x
+get_implicit_any = lambda x: x
 
 def f() -> int:
     x = get_implicit_any(3)

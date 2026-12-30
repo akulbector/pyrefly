@@ -1221,8 +1221,7 @@ testcase!(
     r#"
 from typing import Any, Callable
 
-def untyped(value):
-    return value
+untyped = lambda value: value
 
 def known(value: int) -> None: ...
 

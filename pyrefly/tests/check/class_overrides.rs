@@ -3713,8 +3713,7 @@ def assign_through_base(instance: Base) -> None:
 testcase!(
     test_override_unannotated_none_with_soft_error,
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 class Parent:
     features = None

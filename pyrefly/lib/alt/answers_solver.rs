@@ -3025,9 +3025,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 (None, None) => continue,
             }
             .promote(self.stdlib);
-            // A type that a later use can still refine is not final, so it cannot be inferred
-            // from.
-            if ty.collect_all_vars().is_empty() {
+            // `Any` says nothing about the parameter, and a type that a later use can still
+            // refine is not final, so neither can be inferred from.
+            if !ty.is_any() && ty.collect_all_vars().is_empty() {
                 params.insert(
                     bindings.key_to_idx(&Key::Definition(ShortIdentifier::new(param.name()))),
                     ty,

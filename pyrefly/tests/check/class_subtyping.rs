@@ -927,8 +927,7 @@ from typing import Any, NewType
 
 class Known: ...
 
-def ident(x):
-    return x
+ident = lambda x: x
 
 def f(cls: type, cls2, cls3: type[Any], c: bool):
     class A(cls): ...  # E: Type of base class is Unknown

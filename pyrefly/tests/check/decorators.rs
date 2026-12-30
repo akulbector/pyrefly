@@ -3453,8 +3453,7 @@ testcase!(
     test_implicit_any_class_decorator,
     TestEnv::new().enable_untyped_class_decorator_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 d = untyped(1)
 
@@ -3518,8 +3517,7 @@ testcase!(
     r#"
 from typing import Callable
 
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 def returns_unknown(f: Callable[[], int]):
     return untyped(f)
@@ -3618,8 +3616,7 @@ testcase!(
     test_implicit_any_function_decorator,
     TestEnv::new().enable_untyped_function_decorator_error(),
     r#"
-def untyped(x):
-    return x
+untyped = lambda x: x
 
 # `d` has an implicit `Any` type (from an untyped call), which obscures the function too.
 d = untyped(1)
