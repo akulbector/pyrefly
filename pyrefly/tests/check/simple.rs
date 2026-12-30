@@ -453,12 +453,14 @@ assert_type(f(1), int)
 testcase!(
     test_signature_diff_no_panic,
     r#"
+from typing import Literal
+
 class TestABC:
     pass
 
 class Asset(TestABC):
     @classmethod
-    def _money_desc(cls):
+    def _money_desc(cls) -> Literal['累计可领(元)']:
         return '累计可领(元)'
 
 class PensionAsset(Asset):
