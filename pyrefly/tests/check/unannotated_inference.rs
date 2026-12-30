@@ -114,3 +114,27 @@ def decorated(x):
 assert_type(decorated(1), Any)
 "#,
 );
+
+// A decorator factory that calls itself, directly and from a closure it returns, as django's
+// `Library.filter` does. The decorated function is `Unknown`, as without call-site inference.
+testcase!(
+    test_call_site_return_type_recursive,
+    r#"
+from typing import Any, assert_type
+class Library:
+    def filter(self, name=None, filter_func=None):
+        if name is None:
+            def dec(func):
+                return self.filter(func.__name__, func)
+            return dec
+        if callable(name) and filter_func is None:
+            return self.filter(name.__name__, name)
+        return filter_func
+register = Library()
+@register.filter
+def cut(value, arg):
+    return value
+assert_type(cut, Any)
+cut("abc", "b")
+"#,
+);
