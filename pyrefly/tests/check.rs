@@ -35,6 +35,7 @@ mod test {
     mod descriptors;
     mod destructured_narrow;
     mod dict;
+    mod dict_shapes;
     mod docstring_param_types;
     mod enum_narrow;
     mod explicit_any;
