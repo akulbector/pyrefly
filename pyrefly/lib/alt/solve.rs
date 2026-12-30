@@ -8899,6 +8899,26 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             }
             Binding::None => self.heap.mk_none(),
+            Binding::Correlation(paths) => {
+                // As in a phi, a path that may not reach the merge is left out where it does not.
+                let filtered = paths.len() > 1;
+                self.unions(
+                    paths
+                        .iter()
+                        .filter(|path| {
+                            !filtered || path.reach.is_none_or(|path| self.label_path_reaches(path))
+                        })
+                        .map(|path| {
+                            self.heap.mk_concrete_tuple(
+                                path.values
+                                    .iter()
+                                    .map(|value| self.get_idx(*value).ty().clone())
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                )
+            }
             Binding::Any(style) => self.heap.mk_any(*style),
             Binding::Global(global) => global.as_type(self.stdlib, self.heap),
             Binding::TypeParameter(tp) => self.quantified_from_type_parameter(tp).to_value(),

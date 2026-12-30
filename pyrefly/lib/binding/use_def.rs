@@ -258,6 +258,7 @@ impl Bindings {
             | Binding::UnpackedValue(..)
             | Binding::AnnotatedType(..)
             | Binding::AugAssign(..)
+            | Binding::Correlation(..)
             | Binding::Global(..)
             | Binding::TypeParameter(..)
             | Binding::Function { .. }

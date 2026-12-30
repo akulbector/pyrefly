@@ -706,7 +706,9 @@ struct DeferredBoundName {
     initialization: ReadInitialization,
 }
 
-/// The names that an unpacking binds to elements at known positions of its value.
+/// The names that an unpacking binds to elements at known positions of its value, or the names
+/// whose phis at a merge are the elements of the union of tuples of their values on each path
+/// (see `Binding::Correlation`).
 #[derive(Debug)]
 pub(crate) struct Unpacking {
     /// The unpacked value.

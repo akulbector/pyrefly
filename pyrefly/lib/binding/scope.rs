@@ -16,6 +16,7 @@ use std::iter;
 use std::mem;
 use std::num::NonZeroU32;
 use std::slice;
+use std::sync::Arc;
 
 use itertools::Either;
 use itertools::Itertools;
@@ -64,6 +65,7 @@ use vec1::Vec1;
 use crate::binding::binding::Binding;
 use crate::binding::binding::BranchInfo;
 use crate::binding::binding::ClassFieldDefinition;
+use crate::binding::binding::CorrelatedPath;
 use crate::binding::binding::ExprOrBinding;
 use crate::binding::binding::IsAsync;
 use crate::binding::binding::Key;
@@ -97,6 +99,7 @@ use crate::binding::bindings::BindingsBuilder;
 use crate::binding::bindings::CurrentIdx;
 use crate::binding::bindings::InitializationStatus;
 use crate::binding::bindings::InitializedInClass;
+use crate::binding::bindings::Unpacking;
 use crate::binding::bindings::UnsetNodeId;
 use crate::binding::bindings::UnsetNodes;
 use crate::binding::classmethod::ClassmethodReceiverState;
@@ -7161,6 +7164,12 @@ impl Scope {
     }
 }
 
+/// The most paths into a merge, and the most names with a phi there, for which the merge records
+/// the values that the names hold together on each path (see `Binding::Correlation`). A narrow of
+/// one of the names adds a narrow of each of the others.
+const MAX_CORRELATED_PATHS: usize = 4;
+const MAX_CORRELATED_NAMES: usize = 8;
+
 /// What kind of merge are we performing? Most logic is shared across all merges,
 /// but a few details diverge for different kinds of merges.
 #[derive(Debug, Clone, Copy)]
@@ -9308,6 +9317,15 @@ impl<'a> BindingsBuilder<'a> {
             .current_mut()
             .flow
             .merge_table(paths, &made, all_names);
+        // The names that get a phi at a merge of a few paths that are not a loop's, each with its
+        // phi, its value on each path, and whether the paths give it different values rather than
+        // only different narrows. A loop's paths hold values that later passes change, and a path
+        // that stands for several states has no single value for a name.
+        let mut correlated = (!merge_style.is_loop()
+            && closing.is_none()
+            && (2..=MAX_CORRELATED_PATHS).contains(&n_flows)
+            && paths.iter().all(|path| path.more.is_empty()))
+        .then(Vec::new);
         for (i, id) in candidates.into_iter().enumerate() {
             let entries = &mut table[i * n_flows..(i + 1) * n_flows];
             let mut v = self.merge_base_entry(id);
@@ -9522,6 +9540,24 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 None => None,
             };
+            // The name's value on each path, since `branches` has one entry per path, in order.
+            let values = correlated.as_ref().and_then(|_| {
+                let values = branches
+                    .iter()
+                    .map(|branch| {
+                        let info = branch.flow_info.as_ref()?;
+                        let FlowIdx::Key(idx) = info.idx() else {
+                            return None;
+                        };
+                        Some((idx, info.value.as_ref().map(|value| value.idx)))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let assigned = values.iter().any(|(_, value)| *value != values[0].1);
+                Some((
+                    values.into_iter().map(|(idx, _)| idx).collect::<Vec<_>>(),
+                    assigned,
+                ))
+            });
             let merged = self.merged_flow_info(
                 &name,
                 MergeItem {
@@ -9575,9 +9611,55 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 None => merged,
             };
+            if let Some(correlated) = &mut correlated
+                && let Some((values, assigned)) = values
+                && let FlowIdx::Key(phi) = merged.idx()
+                && matches!(self.idx_to_key(phi), Key::Phi(_))
+            {
+                correlated.push((name.clone(), phi, values, assigned));
+            }
             if !v.as_ref().is_some_and(|v| merged.is_unchanged_from(v)) {
                 // A merge is a step of the name's chain too (see `MAX_FLOW_NARROW_DEPTH`).
                 self.write_chain_entry(Hashed::new(&name), merged);
+            }
+        }
+        // The values the names hold together on each path are the elements of one tuple of a
+        // union, which the names' phis are unpacked from, so that a narrow of one name narrows
+        // the others (see `BindingsBuilder::unpacked_element_narrows`). A merge whose paths only
+        // narrow the names, and assign none of them, is left alone, since a narrow seldom
+        // relates two names.
+        if let Some(correlated) = correlated
+            && (2..=MAX_CORRELATED_NAMES).contains(&correlated.len())
+            && correlated.iter().any(|(.., assigned)| *assigned)
+        {
+            let correlated_paths = paths
+                .iter()
+                .enumerate()
+                .map(|(j, path)| CorrelatedPath {
+                    values: correlated
+                        .iter()
+                        .map(|(_, _, values, _)| values[j])
+                        .collect(),
+                    reach: path.delta.facts.last_stmt_expr.map(|_| LabelPath {
+                        label: label.expect("a path with a termination key has a label"),
+                        path: j as u32,
+                    }),
+                })
+                .collect();
+            let source = self.insert_binding(
+                Key::Correlation(Box::new((correlated[0].0.clone(), range))),
+                Binding::Correlation(correlated_paths),
+            );
+            let unpacking = Arc::new(Unpacking {
+                source,
+                names: correlated
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (name, phi, ..))| (name, phi, i as i64))
+                    .collect(),
+            });
+            for (_, phi, _) in &unpacking.names {
+                self.unpackings.insert(*phi, unpacking.clone());
             }
         }
     }

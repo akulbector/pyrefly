@@ -115,6 +115,34 @@ def f(n: int, a: int, b: str):
 );
 
 testcase!(
+    test_correlated_if_without_else,
+    r#"
+from typing import Literal, assert_type
+def f(flag: bool):
+    x, y = None, None
+    if flag:
+        x, y = 1, "a"
+    if x is not None:
+        assert_type(y, Literal["a"])
+"#,
+);
+
+testcase!(
+    test_correlated_in_loop,
+    r#"
+from typing import assert_type
+def f(items: list[int | str]):
+    for item in items:
+        if isinstance(item, int):
+            x, y = item, None
+        else:
+            x, y = None, item
+        if x is None:
+            assert_type(y, str)
+"#,
+);
+
+testcase!(
     test_correlated_narrowed_name,
     r#"
 import datetime

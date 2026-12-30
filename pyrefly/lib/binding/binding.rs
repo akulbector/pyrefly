@@ -976,6 +976,9 @@ pub(crate) enum Key {
     MatchSubject(TextRange),
     /// I am the result of joining several branches.
     Phi(Box<(Name, TextRange)>),
+    /// I am the values that the names with phis at a merge hold together on each path into it
+    /// (see `Binding::Correlation`), keyed by the first of those names and the merge's range.
+    Correlation(Box<(Name, TextRange)>),
     /// I am a checkpoint of a long chain of narrows and merges of a name, after the narrow with
     /// this key and at its range (see `Binding::FlowCheckpoint`).
     FlowCheckpoint(Box<(Idx<Key>, TextRange)>),
@@ -1073,7 +1076,7 @@ impl Ranged for Key {
             Self::ContextValue(r) => *r,
             Self::ContextExit(r) => *r,
             Self::MatchSubject(r) => *r,
-            Self::Phi(x) | Self::ClassSlot(x) => x.1,
+            Self::Phi(x) | Self::ClassSlot(x) | Self::Correlation(x) => x.1,
             Self::Narrow(x) => x.1,
             Self::Anywhere(x) => x.1,
             Self::SuperInstance(r) => *r,
@@ -1145,6 +1148,7 @@ impl DisplayWith<Module> for Key {
             Self::ContextExit(r) => write!(f, "Key::ContextExit({})", ctx.display(r)),
             Self::MatchSubject(r) => write!(f, "Key::MatchSubject({})", ctx.display(r)),
             Self::Phi(x) => write!(f, "Key::Phi({} {})", x.0, ctx.display(&x.1)),
+            Self::Correlation(x) => write!(f, "Key::Correlation({} {})", x.0, ctx.display(&x.1)),
             Self::ClassSlot(x) => write!(f, "Key::ClassSlot({} {})", x.0, ctx.display(&x.1)),
             Self::Narrow(x) => {
                 write!(
@@ -2386,6 +2390,14 @@ pub(crate) struct Label {
     pub(crate) paths: Box<[Option<Idx<Key>>]>,
 }
 
+/// The values that several names hold on one path into a merge, and the path of the merge's
+/// label it arrives by if it may not reach the merge (see `BranchInfo::reach`).
+#[derive(Clone, Debug)]
+pub(crate) struct CorrelatedPath {
+    pub(crate) values: Box<[Idx<Key>]>,
+    pub(crate) reach: Option<LabelPath>,
+}
+
 /// A path of a label, which decides whether a phi branch reaches the phi.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct LabelPath {
@@ -3233,6 +3245,10 @@ pub(crate) enum Binding {
     /// due to reassingment in the loop, so we provide a prior idx of the type from above
     /// the loop, which can be used if the resulting Var is forced.
     LoopPhi(Box<LoopPhi>),
+    /// The union of one tuple for each path into a merge that reaches it, of the values that
+    /// several names hold on that path. A narrow of one of the names selects the tuples it
+    /// allows, and so narrows the others (see `AtomicNarrowOp::UnpackedElement`).
+    Correlation(Box<[CorrelatedPath]>),
     /// A narrowed type.
     Narrow(Idx<Key>, Box<NarrowOp>, NarrowUseLocation),
     /// An import of a module.
@@ -3537,6 +3553,16 @@ impl DisplayWith<Bindings> for Binding {
                         .map(|branch| ctx.display(branch.value_key))),
                 )
             }
+            Self::Correlation(paths) => {
+                write!(
+                    f,
+                    "Correlation({})",
+                    intersperse_iter("; ", || paths.iter().map(|path| format!(
+                        "({})",
+                        intersperse_iter(", ", || path.values.iter().map(|x| ctx.display(*x)))
+                    ))),
+                )
+            }
             Self::LoopPhi(phi) => {
                 write!(
                     f,
@@ -3803,6 +3829,7 @@ impl Binding {
             | Binding::PatternCapture(..)
             | Binding::Phi(..)
             | Binding::LoopPhi(..)
+            | Binding::Correlation(..)
             | Binding::Gated(..)
             | Binding::ClassFallback(..)
             | Binding::Narrow(..)
@@ -3900,6 +3927,7 @@ impl Binding {
             | Binding::ForwardToFirstUse(_)
             | Binding::Phi(..)
             | Binding::LoopPhi(_)
+            | Binding::Correlation(_)
             | Binding::Narrow(_, _, _)
             | Binding::PatternMatchMapping(_, _)
             | Binding::PatternMatchClassPositional(_)
