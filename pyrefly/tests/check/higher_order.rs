@@ -1730,12 +1730,13 @@ class C:
     def __init__(self) -> None:
         self.xs = make(h)
 
-    def reset(self, ints: list[int], floats: list[float]) -> None:
-        self.xs = ints
-        assert_type(self.xs, list[int])
-        self.xs = []
-        assert_type(self.xs, list[str])
-        self.xs = floats  # E: `list[float]` is not assignable to attribute `xs` with type `Overloaded[list[str], list[int]]`
+# Assignments outside the class's methods do not add to the attribute type.
+def reset(c: C, ints: list[int], floats: list[float]) -> None:
+    c.xs = ints
+    assert_type(c.xs, list[int])
+    c.xs = []
+    assert_type(c.xs, list[str])
+    c.xs = floats  # E: `list[float]` is not assignable to attribute `xs` with type `Overloaded[list[str], list[int]]`
     "#,
 );
 

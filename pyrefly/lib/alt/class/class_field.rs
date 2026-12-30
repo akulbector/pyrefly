@@ -2304,6 +2304,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             ClassFieldDefinition::DefinedInMethod {
                 values,
+                other_method_values_start,
                 method: _,
                 annotation: annot,
                 receiver_kind,
@@ -2364,7 +2365,31 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let mut union_types = Vec::new();
                 let mut overall_annotation = None;
                 let mut overall_is_inherited = IsInherited::No;
-                for value in values {
+                // Bare `None` values come last, so that the types of the other values are known
+                // when they are reached.
+                let (bare_nones, others): (Vec<_>, Vec<_>) = values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, value)| (value, i >= *other_method_values_start as usize))
+                    .partition(|(value, _)| {
+                        matches!(value, ExprOrBinding::Expr(Expr::NoneLiteral(_)))
+                    });
+                for (value, from_other_method) in others.into_iter().chain(bare_nones) {
+                    if !union_types.is_empty()
+                        && matches!(value, ExprOrBinding::Expr(Expr::NoneLiteral(_)))
+                    {
+                        // A bare `None` alone is inferred as `None` plus an unknown type. Here
+                        // another assignment gives the other type, so `None` adds only `None`,
+                        // or nothing when an annotation or an inherited type is the type.
+                        if matches!(overall_is_inherited, IsInherited::No)
+                            && overall_annotation
+                                .as_ref()
+                                .is_none_or(|ann: &Annotation| ann.ty.is_none())
+                        {
+                            union_types.push(self.heap.mk_none());
+                        }
+                        continue;
+                    }
                     let (value_ty, annotation, is_inherited) = self.analyze_class_field_value(
                         value,
                         class,
@@ -2392,7 +2417,35 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     } else {
                         value_ty.promote(self.stdlib)
                     };
-                    union_types.push(value_ty);
+                    if from_other_method {
+                        // Outside the constructors, a value that depends on the method's own
+                        // type parameters cannot describe the attribute, and an unknown type,
+                        // such as an unannotated parameter or a read of the attribute that is
+                        // still being inferred, does not widen the type that the constructors
+                        // give. The constructors' type checks these assignments instead.
+                        let method_tparam_errors = self.error_collector();
+                        if matches!(receiver_kind, MethodSelfKind::Instance) {
+                            self.check_and_sanitize_type_parameters(
+                                class,
+                                value_ty.clone(),
+                                name,
+                                range,
+                                &method_tparam_errors,
+                            );
+                        }
+                        if !method_tparam_errors.is_empty() {
+                            continue;
+                        }
+                        union_types.extend(
+                            value_ty
+                                .as_unions()
+                                .iter()
+                                .filter(|ty| !matches!(ty, Type::Any(AnyStyle::Implicit)))
+                                .cloned(),
+                        );
+                    } else {
+                        union_types.push(value_ty);
+                    }
                     if overall_annotation.is_none() {
                         overall_annotation = annotation;
                     }

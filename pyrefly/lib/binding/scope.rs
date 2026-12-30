@@ -6558,6 +6558,7 @@ impl Scopes {
                 if let Some((
                     ClassFieldDefinition::DefinedInMethod {
                         values: existing_values,
+                        other_method_values_start: existing_other_start,
                         annotation: existing_annot,
                         method: existing_method,
                         receiver_kind: existing_receiver,
@@ -6577,12 +6578,14 @@ impl Scopes {
                     if existing_method.recognized_attribute_defining_method
                         && !method.recognized_attribute_defining_method
                     {
-                        // The constructor determines the attribute type, so the helper's values,
-                        // annotation, and receiver kind do not affect the definition.
+                        // The helper's values add to the constructor's. The constructor's
+                        // annotation and receiver kind take priority over the helper's.
+                        existing_values.extend(values);
                     } else {
                         // Merge: Either both are constructors (e.g. __new__ and __init__), or both are
                         // helper methods. We combine all their assignments.
                         existing_values.extend(values);
+                        *existing_other_start = existing_values.len() as u32;
                         if existing_annot.is_none() {
                             *existing_annot = annotation;
                         }
@@ -6616,6 +6619,7 @@ impl Scopes {
                         name,
                         (
                             ClassFieldDefinition::DefinedInMethod {
+                                other_method_values_start: values.len() as u32,
                                 values,
                                 annotation,
                                 method,

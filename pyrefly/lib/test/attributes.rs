@@ -1298,9 +1298,16 @@ def f(a: A):
 testcase!(
     test_unannotated_attribute_bad_assignment,
     r#"
+from typing import assert_type
 class A:
     def __init__(self):
         self.x = 0
+    def f(self):
+        self.x = "oops"
+assert_type(A().x, int | str)
+
+class B:
+    x: int
     def f(self):
         self.x = "oops"  # E: `Literal['oops']` is not assignable to attribute `x` with type `int`
     "#,
@@ -1357,9 +1364,10 @@ testcase!(
 from typing import assert_type
 class A:
     def f(self, x: str):
-        self.x = x  # E: `str` is not assignable to attribute `x` with type `int`
+        self.x = x
     def __init__(self, x: int):
         self.x = x
+assert_type(A(0).x, int | str)
     "#,
 );
 
@@ -1410,19 +1418,19 @@ class ConditionalHelper:
         if enabled:
             self.cfg = 0
 
-# The constructor still determines the attribute type.
+# The helper's assignment adds to the attribute type.
 class IncompatibleHelper:
     def __init__(self, cfg: int | None = None) -> None:
         if cfg is not None:
             self.cfg = cfg
 
     def _load_defaults(self) -> None:
-        self.cfg = "bad"  # E: `Literal['bad']` is not assignable to attribute `cfg` with type `int`
+        self.cfg = "other"
 
 assert_type(DelegatingInit().cfg, int)
 assert_type(HelperFirst().cfg, int)
 assert_type(ConditionalHelper().cfg, int)
-assert_type(IncompatibleHelper().cfg, int)
+assert_type(IncompatibleHelper().cfg, int | str)
 "#,
 );
 
@@ -4933,7 +4941,7 @@ class Bar(Foo):
 testcase!(
     test_set_attr_to_none,
     r#"
-from typing import Any, assert_type
+from typing import assert_type
 class A:
     def __init__(self):
         self.x = None
@@ -4943,7 +4951,7 @@ class A:
     def set_y(self, y: int):
         self.y = y  # E: `int` is not assignable to attribute `y` with type `None`
 def f(a: A):
-    assert_type(a.x, Any | None)
+    assert_type(a.x, int | None)
     assert_type(a.y, None)
     "#,
 );
@@ -5263,22 +5271,22 @@ def f2(b: B):
 testcase!(
     test_recognized_vs_unrecognized_methods,
     r#"
-from typing import assert_type, reveal_type
+from typing import assert_type
 class A:
     def __init__(self):
         self.val = 1
     def do_work(self):
-        self.val = "string"  # E: `Literal['string']` is not assignable to attribute `val` with type `int`
+        self.val = "string"
 def f(a: A):
-    assert_type(a.val, int)
+    assert_type(a.val, int | str)
 
 class B:
     def __init__(self):
-        self.val = None  # W: This expression is implicitly inferred to be `Any | None`. Please provide an explicit type annotation.
+        self.val = None
     def do_work(self):
         self.val = "string"
 def f2(b: B):
-    reveal_type(b.val)  # E: revealed type: Unknown | None
+    assert_type(b.val, str | None)
     "#,
 );
 
@@ -5330,15 +5338,15 @@ def f5(e: E):
 testcase!(
     test_none_union_conditional_initialization,
     r#"
-from typing import assert_type, reveal_type
+from typing import assert_type
 
 class A:
     def __init__(self, x: None | int):
-        self._x = None  # W: This expression is implicitly inferred to be `Any | None`. Please provide an explicit type annotation.
+        self._x = None
         if x:
             self._x = x
 def f(a: A):
-    reveal_type(a._x)  # E: revealed type: int | Unknown | None
+    assert_type(a._x, int | None)
 
 class B:
     def __init__(self, x: None | int):
@@ -5418,9 +5426,9 @@ def g(b: B):
 );
 
 testcase!(
-    test_none_first_assignment_adds_any,
+    test_none_first_assignment_with_other_assignments,
     r#"
-from typing import assert_type, Any, Literal
+from typing import assert_type, Literal
 class C:
     def __init__(self, x: bool):
         self.foo = None
@@ -5430,13 +5438,13 @@ class C:
             self.foo = 1
         assert_type(self.foo, Literal[0, 1])
 def f(c: C):
-    # If the first assignment to a field is `None`, we infer `Any | None`
-    assert_type(c.foo, int | Any | None)
+    # A `None` assignment adds only `None` when another assignment gives the other type.
+    assert_type(c.foo, int | None)
     "#,
 );
 
 testcase!(
-    test_recognized_methods_contribute_helpers_excluded,
+    test_recognized_methods_and_helpers_contribute,
     r#"
 from typing import assert_type
 class A:
@@ -5445,9 +5453,9 @@ class A:
     def __post_init__(self):
         self.val = "string"
     def helper(self):
-        self.val = b"bytes"  # E: `Literal[b'bytes']` is not assignable to attribute `val` with type `int | str`
+        self.val = b"bytes"
 def f(a: A):
-    assert_type(a.val, int | str)
+    assert_type(a.val, int | str | bytes)
     "#,
 );
 

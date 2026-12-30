@@ -161,7 +161,7 @@ assert_bytes!(BindingClassMro, 4);
 assert_bytes!(BindingClassChecks, 4);
 assert_bytes!(BindingClassDisjointBase, 4);
 assert_bytes!(BindingAbstractClassCheck, 4);
-assert_words!(BindingClassField, 11);
+assert_words!(BindingClassField, 12);
 assert_words!(BindingClassSynthesizedFields, 2);
 assert_bytes!(BindingLegacyTypeParams, 48);
 assert_words!(BindingYield, 4);
@@ -4245,6 +4245,10 @@ pub(crate) enum ClassFieldDefinition {
     /// in the class body.
     DefinedInMethod {
         values: Vec<ExprOrBinding>,
+        /// The index in `values` where the assignments in methods that are not constructors
+        /// begin, when a constructor assigns the attribute too, and `values.len()` otherwise.
+        /// Constructor assignments come first because constructors are processed first.
+        other_method_values_start: u32,
         annotation: Option<Idx<KeyAnnotation>>,
         // Refers to the first method in which the attribute was assigned.
         // We prioritize recognized constructors over normal methods; if there are multiple
