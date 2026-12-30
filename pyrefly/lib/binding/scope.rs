@@ -99,7 +99,9 @@ use crate::binding::bindings::BindingsBuilder;
 use crate::binding::bindings::CurrentIdx;
 use crate::binding::bindings::InitializationStatus;
 use crate::binding::bindings::InitializedInClass;
+use crate::binding::bindings::PendingCorrelation;
 use crate::binding::bindings::Unpacking;
+use crate::binding::bindings::UnpackingSource;
 use crate::binding::bindings::UnsetNodeId;
 use crate::binding::bindings::UnsetNodes;
 use crate::binding::classmethod::ClassmethodReceiverState;
@@ -4909,6 +4911,17 @@ impl Scopes {
         info
     }
 
+    /// Whether the current flow has any active relational clauses.
+    pub(crate) fn has_clauses(&self) -> bool {
+        !self.current().flow.facts.clauses.is_empty()
+    }
+
+    /// The current value index and narrowed index of `name` in the current scope, if present.
+    pub(crate) fn current_flow_indices(&self, name: &Name) -> Option<(Option<FlowIdx>, FlowIdx)> {
+        let info = self.current().flow_info(Hashed::new(name))?;
+        Some((info.value().map(|value| value.idx), info.idx()))
+    }
+
     /// The narrows that the clauses of the current flow imply after the names of `narrowed` were
     /// narrowed, for names that are not in `done` (see `Clauses::implied_narrows`).
     pub(crate) fn implied_narrows(
@@ -4917,6 +4930,9 @@ impl Scopes {
         done: &SmallSet<Name>,
     ) -> NarrowOps {
         let scope = self.current_mut();
+        if scope.flow.facts.clauses.is_empty() {
+            return NarrowOps::new();
+        }
         let mut clauses = mem::take(&mut scope.flow.facts.clauses);
         let implied = clauses.implied_narrows(narrowed, done, |name| {
             match scope.flow_info(Hashed::new(name))?.idx() {
@@ -9642,12 +9658,16 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 None => merged,
             };
-            if let Some(correlated) = &mut correlated
+            if let Some(correlated_vec) = &mut correlated
                 && let Some((values, assigned)) = values
                 && let FlowIdx::Key(phi) = merged.idx()
                 && matches!(self.idx_to_key(phi), Key::Phi(_))
             {
-                correlated.push((name.clone(), phi, values, assigned));
+                if correlated_vec.len() >= MAX_CORRELATED_NAMES {
+                    correlated = None;
+                } else {
+                    correlated_vec.push((name.clone(), phi, values, assigned));
+                }
             }
             if !v.as_ref().is_some_and(|v| merged.is_unchanged_from(v)) {
                 // A merge is a step of the name's chain too (see `MAX_FLOW_NARROW_DEPTH`).
@@ -9663,34 +9683,40 @@ impl<'a> BindingsBuilder<'a> {
             && (2..=MAX_CORRELATED_NAMES).contains(&correlated.len())
             && correlated.iter().any(|(.., assigned)| *assigned)
         {
-            let correlated_paths = paths
+            let own_names: Vec<_> = correlated
                 .iter()
                 .enumerate()
-                .map(|(j, path)| CorrelatedPath {
-                    values: correlated
-                        .iter()
-                        .map(|(_, _, values, _)| values[j])
-                        .collect(),
-                    reach: path.delta.facts.last_stmt_expr.map(|_| LabelPath {
-                        label: label.expect("a path with a termination key has a label"),
-                        path: j as u32,
-                    }),
-                })
+                .filter(|(_, (name, ..))| self.scopes.has_only_own_writes(name))
+                .map(|(i, (name, phi, ..))| (name.clone(), *phi, i as i64))
                 .collect();
-            let source = self.insert_binding(
-                Key::Correlation(Box::new((correlated[0].0.clone(), range))),
-                Binding::Correlation(correlated_paths),
-            );
-            let unpacking = Arc::new(Unpacking {
-                source,
-                names: correlated
-                    .into_iter()
+            if own_names.len() > 1 {
+                let correlated_paths = paths
+                    .iter()
                     .enumerate()
-                    .map(|(i, (name, phi, ..))| (name, phi, i as i64))
-                    .collect(),
-            });
-            for (_, phi, _) in &unpacking.names {
-                self.unpackings.insert(*phi, unpacking.clone());
+                    .map(|(j, path)| CorrelatedPath {
+                        values: correlated
+                            .iter()
+                            .map(|(_, _, values, _)| values[j])
+                            .collect(),
+                        reach: path.delta.facts.last_stmt_expr.map(|_| LabelPath {
+                            label: label.expect("a path with a termination key has a label"),
+                            path: j as u32,
+                        }),
+                    })
+                    .collect();
+                let id = self.pending_correlations.len();
+                self.pending_correlations.push(PendingCorrelation {
+                    key: Key::Correlation(Box::new((correlated[0].0.clone(), range))),
+                    paths: correlated_paths,
+                    materialized: None,
+                });
+                let unpacking = Arc::new(Unpacking {
+                    source: UnpackingSource::LazyCorrelation(id),
+                    names: own_names,
+                });
+                for (_, phi, _) in &unpacking.names {
+                    self.unpackings.insert(*phi, unpacking.clone());
+                }
             }
         }
     }
@@ -10270,7 +10296,7 @@ impl<'a> BindingsBuilder<'a> {
                 }
             }
         }
-        scope.flow.facts.clauses.insert_all(test_exit_clauses);
+        scope.flow.facts.clauses.extend_from(test_exit_clauses);
         for name in &test_exit_checked {
             self.scopes.assume_initialized(name);
         }

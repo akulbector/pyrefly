@@ -13,8 +13,6 @@ use pyrefly_types::class::Class;
 use pyrefly_types::dimension::Int;
 use pyrefly_types::dimension::canonicalize;
 use pyrefly_types::dimension::int_type_is_provably_nonnegative;
-use pyrefly_types::facet::FacetChain;
-use pyrefly_types::facet::FacetKind;
 use pyrefly_types::function::BodyKind;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::lit_int::LitInt;
@@ -24,7 +22,6 @@ use pyrefly_types::quantified::Quantified;
 use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::simplify::intersect;
 use pyrefly_types::tuple::Tuple;
-use pyrefly_types::type_info::TypeInfo;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::BoundMethodType;
 use pyrefly_types::types::Type;
@@ -40,7 +37,6 @@ use ruff_python_ast::UnaryOp;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
-use vec1::Vec1;
 
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
@@ -688,11 +684,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // that already fits `operand` stays as it is, since intersecting `date` with
         // `datetime | date` would give `datetime | date`.
         let element = |member: &Type, index, operand: &Type| {
-            let element = self.get_facet_chain_type(
-                &TypeInfo::of_ty(member.clone()),
-                &FacetChain::new(Vec1::new(FacetKind::Index(index))),
-                range,
-            );
+            let element = self
+                .concrete_tuple_element(member, index)
+                .unwrap_or_else(|| self.heap.mk_any_implicit());
             if self.is_subset_eq(&element, operand) {
                 element
             } else {

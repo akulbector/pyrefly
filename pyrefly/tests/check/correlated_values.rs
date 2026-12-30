@@ -327,3 +327,32 @@ def f(n: int, a: int, b: str):
         assert_type(y, int | str | None)
 "#,
 );
+
+testcase!(
+    test_correlated_many_siblings_and_unused_merges,
+    r#"
+from typing import assert_type
+
+def unused_then_used(flag: bool, a: int, b: str, c: bytes, d: float):
+    # Unused merge correlations should not interfere with later ones.
+    u1, u2, u3 = 0, 0, 0
+    if flag:
+        u1, u2, u3 = 1, 2, 3
+    else:
+        u1, u2, u3 = 4, 5, 6
+    _ = u1 + u2 + u3
+
+    if flag:
+        w, x, y, z = a, b, c, d
+    else:
+        w, x, y, z = None, None, None, None
+    if w is not None:
+        assert_type(x, str)
+        assert_type(y, bytes)
+        assert_type(z, float)
+    else:
+        assert_type(x, None)
+        assert_type(y, None)
+        assert_type(z, None)
+"#,
+);

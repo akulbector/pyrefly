@@ -6,11 +6,13 @@
  */
 
 use std::fmt;
+use std::hash::DefaultHasher;
+use std::hash::Hash;
+use std::hash::Hasher;
 use std::iter;
 use std::mem;
 use std::mem::Discriminant;
 use std::sync::Arc;
-use std::vec;
 
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
@@ -202,7 +204,7 @@ pub(crate) struct JoinBranchNarrow {
 pub(crate) struct UnpackedElementNarrow {
     pub(crate) source: Idx<Key>,
     pub(crate) index: i64,
-    pub(crate) op: NarrowOp,
+    pub(crate) op: Arc<NarrowOp>,
 }
 
 impl JoinBranchNarrow {
@@ -515,7 +517,7 @@ impl AtomicNarrowOp {
                 Self::UnpackedElement(Box::new(UnpackedElementNarrow {
                     source: narrow.source,
                     index: narrow.index,
-                    op: narrow.op.negate(),
+                    op: Arc::new(narrow.op.negate()),
                 }))
             }
             // Whether the test passed or failed, an evaluated walrus has assigned its value.
@@ -954,43 +956,71 @@ const MAX_CLAUSES: usize = 8;
 struct ClauseTest {
     name: Name,
     op: AtomicNarrowOp,
-    /// Whether a narrow of the name on the path may have ruled the test out. Only the solver
-    /// decides whether it did; a clause implies a narrow only of a name whose other tests may have
-    /// been ruled out.
-    maybe_ruled_out: bool,
+    /// Precomputed hash of `(name, op.value_test_key())` so non-matching tests reject in one
+    /// comparison without rebuilding `ComparableExpr` keys.
+    hash: u64,
 }
 
 impl ClauseTest {
+    fn new(name: Name, op: AtomicNarrowOp) -> Option<Self> {
+        let key = op.value_test_key()?;
+        let mut hasher = DefaultHasher::new();
+        name.hash(&mut hasher);
+        key.hash(&mut hasher);
+        Some(Self {
+            name,
+            op,
+            hash: hasher.finish(),
+        })
+    }
+
     fn is_same_test(&self, other: &Self) -> bool {
-        self.name == other.name && self.op.is_same_value_test(&other.op)
+        self.hash == other.hash && self.name == other.name && self.op.is_same_value_test(&other.op)
     }
 }
 
 /// A disjunction of value tests of distinct names: at least one of the tests passes for the current
 /// value of its name.
-#[derive(Clone, Debug)]
-pub(crate) struct Clause(Vec<ClauseTest>);
+#[derive(Debug)]
+pub(crate) struct Clause {
+    tests: Box<[ClauseTest]>,
+}
 
 impl Clause {
     /// Whether every test of `self` is a test of `other`, so that `self` implies `other`.
-    fn implies(&self, other: &Self) -> bool {
-        self.0
+    fn implies(self: &Arc<Self>, other: &Arc<Self>) -> bool {
+        if Arc::ptr_eq(self, other) {
+            return true;
+        }
+        if self.tests.len() > other.tests.len() {
+            return false;
+        }
+        self.tests
             .iter()
-            .all(|test| other.0.iter().any(|other| other.is_same_test(test)))
+            .all(|test| other.tests.iter().any(|other| other.is_same_test(test)))
     }
 
     /// The clause that holds when `self` or `other` holds. There is none if it would test a name
     /// in two different ways or have more than `MAX_CLAUSE_TESTS` tests.
-    fn or(&self, other: &Self) -> Option<Self> {
-        let mut tests = self.0.clone();
-        for test in &other.0 {
+    fn or(&self, other: &Self) -> Option<Arc<Self>> {
+        let mut tests =
+            Vec::with_capacity((self.tests.len() + other.tests.len()).min(MAX_CLAUSE_TESTS));
+        tests.extend(self.tests.iter().cloned());
+        for test in &other.tests {
             match tests.iter().find(|existing| existing.name == test.name) {
                 Some(existing) if existing.is_same_test(test) => {}
                 Some(_) => return None,
-                None => tests.push(test.clone()),
+                None => {
+                    if tests.len() >= MAX_CLAUSE_TESTS {
+                        return None;
+                    }
+                    tests.push(test.clone());
+                }
             }
         }
-        (tests.len() <= MAX_CLAUSE_TESTS).then_some(Self(tests))
+        Some(Arc::new(Self {
+            tests: tests.into_boxed_slice(),
+        }))
     }
 }
 
@@ -999,33 +1029,33 @@ impl Clause {
 /// build the clauses of a boolean operation that contains the test.
 #[derive(Debug, Default)]
 pub(crate) struct TestClauses {
-    pub(crate) if_true: Vec<Clause>,
-    pub(crate) if_false: Vec<Clause>,
+    pub(crate) if_true: Vec<Arc<Clause>>,
+    pub(crate) if_false: Vec<Arc<Clause>>,
 }
 
 impl TestClauses {
     /// The clauses of a single test whose narrows are `ops`: one for each name that the test
     /// narrows by a value test.
     pub(crate) fn from_narrows(ops: &NarrowOps) -> Self {
-        let clauses = |ops: &NarrowOps| {
-            ops.0
-                .iter()
-                .filter_map(|(name, (op, _))| match op {
-                    NarrowOp::Atomic(None, op) if op.is_same_value_test(op) => {
-                        Some(Clause(vec![ClauseTest {
-                            name: name.clone(),
-                            op: op.clone(),
-                            maybe_ruled_out: false,
-                        }]))
-                    }
-                    _ => None,
-                })
-                .collect()
-        };
-        Self {
-            if_true: clauses(ops),
-            if_false: clauses(&ops.negate()),
+        let mut if_true = Vec::new();
+        let mut if_false = Vec::new();
+        for (name, (op, _)) in ops.0.iter() {
+            let NarrowOp::Atomic(None, op) = op else {
+                continue;
+            };
+            if let Some(pos) = ClauseTest::new(name.clone(), op.clone()) {
+                if_true.push(Arc::new(Clause {
+                    tests: Box::new([pos]),
+                }));
+                let neg_op = op.negate();
+                if let Some(neg) = ClauseTest::new(name.clone(), neg_op) {
+                    if_false.push(Arc::new(Clause {
+                        tests: Box::new([neg]),
+                    }));
+                }
+            }
         }
+        Self { if_true, if_false }
     }
 
     /// The clauses of a negation of the test whose clauses are `self`.
@@ -1073,69 +1103,227 @@ impl TestClauses {
     }
 }
 
+/// A clause recorded on a path together with a bitmask tracking which of its tests may have been
+/// ruled out by narrows on the path. Only the solver decides whether a test was actually ruled
+/// out; a clause implies a narrow only of a name whose other tests may all have been ruled out.
+#[derive(Clone, Debug)]
+struct ActiveClause {
+    clause: Arc<Clause>,
+    /// Bit `i` is set when a narrow of `clause.tests[i].name` may have ruled out
+    /// `clause.tests[i].op`. Since `MAX_CLAUSE_TESTS == 4 <= 8`, a `u8` covers every test.
+    maybe_ruled_out: u8,
+}
+
+/// Whether `narrow` can rule out `test` on a reachable path. Returns `false` when `narrow`
+/// preserves or implies `test` (for example, the same test, or a non-None equality against
+/// `is not None`).
+fn atomic_may_rule_out(narrow: &AtomicNarrowOp, test: &AtomicNarrowOp) -> bool {
+    if narrow.is_same_value_test(test) || matches!(narrow, AtomicNarrowOp::Placeholder) {
+        return false;
+    }
+    let is_non_none_literal = |expr: &Expr| {
+        matches!(
+            expr,
+            Expr::BooleanLiteral(_)
+                | Expr::NumberLiteral(_)
+                | Expr::StringLiteral(_)
+                | Expr::BytesLiteral(_)
+        )
+    };
+    match (narrow, test) {
+        (AtomicNarrowOp::IsTruthy, AtomicNarrowOp::IsNot(Expr::NoneLiteral(_))) => false,
+        (
+            AtomicNarrowOp::Eq(expr) | AtomicNarrowOp::Is(expr),
+            AtomicNarrowOp::IsNot(Expr::NoneLiteral(_)),
+        ) if is_non_none_literal(expr) => false,
+        (AtomicNarrowOp::IsFalsy, AtomicNarrowOp::Is(Expr::NoneLiteral(_))) => false,
+        (
+            AtomicNarrowOp::NotEq(expr) | AtomicNarrowOp::IsNot(expr),
+            AtomicNarrowOp::Is(Expr::NoneLiteral(_)),
+        ) if is_non_none_literal(expr) => false,
+        (
+            AtomicNarrowOp::Eq(Expr::BooleanLiteral(b))
+            | AtomicNarrowOp::Is(Expr::BooleanLiteral(b)),
+            AtomicNarrowOp::IsTruthy,
+        ) if b.value => false,
+        (
+            AtomicNarrowOp::Eq(Expr::BooleanLiteral(b))
+            | AtomicNarrowOp::Is(Expr::BooleanLiteral(b)),
+            AtomicNarrowOp::IsFalsy,
+        ) if !b.value => false,
+        _ => true,
+    }
+}
+
+fn op_may_rule_out(op: &NarrowOp, test: &AtomicNarrowOp) -> bool {
+    match op {
+        NarrowOp::Atomic(None, AtomicNarrowOp::Implied { op, .. }) => atomic_may_rule_out(op, test),
+        NarrowOp::Atomic(None, op) => atomic_may_rule_out(op, test),
+        NarrowOp::Atomic(_, AtomicNarrowOp::Placeholder) => false,
+        NarrowOp::And(ops) | NarrowOp::Or(ops) => ops.iter().any(|op| op_may_rule_out(op, test)),
+        _ => true,
+    }
+}
+
 /// The clauses with at least two tests that hold on a path. Clauses apply to the current values of
 /// their names: writes invalidate the clauses of the names they write, and merges keep the clauses
 /// that hold on every incoming path. The scope delays creation until enclosing finally suites and
 /// eager class scopes have completed, and discards clauses at loop and exception boundaries.
 /// Narrows that the clauses imply share ordinary exception-flow limits.
+///
+/// Stored behind an `Option<Arc<...>>` so empty sets take no heap allocation and cloning `PathFacts`
+/// at branches is a pointer copy until a path actually mutates its clauses.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Clauses(Vec<Clause>);
-
-impl IntoIterator for Clauses {
-    type Item = Clause;
-    type IntoIter = vec::IntoIter<Clause>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
+pub(crate) struct Clauses(Option<Arc<Vec<ActiveClause>>>);
 
 impl Clauses {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    fn as_slice(&self) -> &[ActiveClause] {
+        self.0.as_deref().map_or(&[], Vec::as_slice)
+    }
+
     /// Record `clause` unless it has a single test, which is a narrow, a recorded clause implies
     /// it, or the path already holds `MAX_CLAUSES` clauses. Drop the recorded clauses that it
     /// implies.
-    pub(crate) fn insert(&mut self, clause: Clause) {
-        if clause.0.len() < 2 || self.0.iter().any(|existing| existing.implies(&clause)) {
+    pub(crate) fn insert(&mut self, clause: Arc<Clause>) {
+        self.insert_with_mask(clause, 0);
+    }
+
+    fn insert_with_mask(&mut self, clause: Arc<Clause>, maybe_ruled_out: u8) {
+        if clause.tests.len() < 2 {
             return;
         }
-        self.0.retain(|existing| !clause.implies(existing));
-        if self.0.len() < MAX_CLAUSES {
-            self.0.push(clause);
+        let slice = self.as_slice();
+        if slice
+            .iter()
+            .any(|existing| existing.clause.implies(&clause))
+        {
+            return;
+        }
+        if slice.len() >= MAX_CLAUSES
+            && !slice
+                .iter()
+                .any(|existing| clause.implies(&existing.clause))
+        {
+            return;
+        }
+        let vec = Arc::make_mut(self.0.get_or_insert_with(|| Arc::new(Vec::new())));
+        vec.retain(|existing| !clause.implies(&existing.clause));
+        if vec.len() < MAX_CLAUSES {
+            vec.push(ActiveClause {
+                clause,
+                maybe_ruled_out,
+            });
         }
     }
 
     /// Record every clause of `clauses`.
-    pub(crate) fn insert_all(&mut self, clauses: impl IntoIterator<Item = Clause>) {
+    pub(crate) fn insert_all(&mut self, clauses: impl IntoIterator<Item = Arc<Clause>>) {
         for clause in clauses {
             self.insert(clause);
         }
     }
 
+    /// Record every clause held by `other`.
+    pub(crate) fn extend_from(&mut self, other: Self) {
+        let Some(other_arc) = other.0 else {
+            return;
+        };
+        if self.0.is_none() {
+            self.0 = Some(other_arc);
+            return;
+        }
+        for active in other_arc.iter() {
+            self.insert_with_mask(Arc::clone(&active.clause), active.maybe_ruled_out);
+        }
+    }
+
     /// Remove the clauses that depend on the previous value of `name`.
     pub(crate) fn invalidate(&mut self, name: &Name) {
-        self.0
-            .retain(|clause| clause.0.iter().all(|test| &test.name != name));
+        let mentions_name = self
+            .as_slice()
+            .iter()
+            .any(|active| active.clause.tests.iter().any(|test| &test.name == name));
+        if !mentions_name {
+            return;
+        }
+        let vec = Arc::make_mut(self.0.as_mut().expect("checked non-empty above"));
+        vec.retain(|active| active.clause.tests.iter().all(|test| &test.name != name));
+        if vec.is_empty() {
+            self.0 = None;
+        }
     }
 
     /// The clauses that hold on every incoming path: those that a clause of every path implies.
-    pub(crate) fn intersection<'a>(paths: impl Iterator<Item = &'a Self> + Clone) -> Self {
+    pub(crate) fn intersection<'a>(mut paths: impl Iterator<Item = &'a Self>) -> Self {
+        let Some(first) = paths.next() else {
+            return Self::default();
+        };
+        let Some(first_arc) = &first.0 else {
+            return Self::default();
+        };
+        let mut unique: Vec<&Arc<Vec<ActiveClause>>> = vec![first_arc];
+        for path in paths {
+            let Some(arc) = &path.0 else {
+                return Self::default();
+            };
+            let seen = if unique.len() <= 16 {
+                unique.iter().any(|u| Arc::ptr_eq(u, arc))
+            } else {
+                Arc::ptr_eq(unique[0], arc) || Arc::ptr_eq(unique[unique.len() - 1], arc)
+            };
+            if !seen {
+                unique.push(arc);
+            }
+        }
+        if unique.len() == 1 {
+            return Self(Some(Arc::clone(first_arc)));
+        }
         let mut result = Self::default();
-        for clause in paths.clone().flat_map(|path| &path.0) {
-            if paths
-                .clone()
-                .all(|path| path.0.iter().any(|other| other.implies(clause)))
-            {
-                result.insert(clause.clone());
+        for path in &unique {
+            for candidate in path.iter() {
+                // Skip candidates already implied by a clause we have kept.
+                if result
+                    .as_slice()
+                    .iter()
+                    .any(|existing| existing.clause.implies(&candidate.clause))
+                {
+                    continue;
+                }
+                let mut ruled_out_mask = candidate.maybe_ruled_out;
+                let mut all_imply = true;
+                for other_path in &unique {
+                    if Arc::ptr_eq(path, other_path) {
+                        continue;
+                    }
+                    if let Some(implying) = other_path
+                        .iter()
+                        .find(|other| other.clause.implies(&candidate.clause))
+                    {
+                        if Arc::ptr_eq(&implying.clause, &candidate.clause) {
+                            ruled_out_mask &= implying.maybe_ruled_out;
+                        }
+                    } else {
+                        all_imply = false;
+                        break;
+                    }
+                }
+                if all_imply {
+                    result.insert_with_mask(Arc::clone(&candidate.clause), ruled_out_mask);
+                }
             }
         }
         result
     }
 
     /// The narrows that the clauses imply after the names of `narrowed` were narrowed. A narrow
-    /// may rule out the test of its name in a clause unless it is the same test. In each clause in
-    /// which a narrow may have ruled out a test, each name that is not in `done`, and whose
-    /// clause's other tests may all have been ruled out, is narrowed by its test where the other
-    /// names' current values, whose keys `current` gives, rule out their tests.
+    /// may rule out the test of its name in a clause unless it is known to preserve it. In each
+    /// clause in which a narrow may have ruled out a test, each name that is not in `done`, and
+    /// whose clause's other tests may all have been ruled out, is narrowed by its test where the
+    /// other names' current values, whose keys `current` gives, rule out their tests.
     pub(crate) fn implied_narrows(
         &mut self,
         narrowed: &NarrowOps,
@@ -1143,34 +1331,54 @@ impl Clauses {
         current: impl Fn(&Name) -> Option<Idx<Key>>,
     ) -> NarrowOps {
         let mut implied = NarrowOps::new();
-        for Clause(tests) in &mut self.0 {
+        let Some(clauses) = self.0.as_deref() else {
+            return implied;
+        };
+        let mut mask_updates = [0u8; MAX_CLAUSES];
+        let mut any_mask_changed = false;
+        let mut triggered_ranges = [None; MAX_CLAUSES];
+        for (clause_idx, active) in clauses.iter().enumerate() {
+            let mut new_mask = active.maybe_ruled_out;
             let mut range = None;
-            for test in tests.iter_mut() {
+            for (i, test) in active.clause.tests.iter().enumerate() {
                 let Some((op, op_range)) = narrowed.0.get(&test.name) else {
                     continue;
                 };
-                let may_rule_out = match op {
-                    NarrowOp::Atomic(None, AtomicNarrowOp::Implied { op, .. }) => {
-                        !op.is_same_value_test(&test.op)
-                    }
-                    NarrowOp::Atomic(None, op) => !op.is_same_value_test(&test.op),
-                    _ => true,
-                };
-                if may_rule_out {
-                    test.maybe_ruled_out = true;
+                if op_may_rule_out(op, &test.op) {
+                    new_mask |= 1u8 << i;
                     range = Some(*op_range);
                 }
             }
-            let Some(range) = range else {
+            mask_updates[clause_idx] = new_mask;
+            if new_mask != active.maybe_ruled_out {
+                any_mask_changed = true;
+            }
+            triggered_ranges[clause_idx] = range;
+        }
+        if any_mask_changed {
+            let vec = Arc::make_mut(self.0.as_mut().expect("checked non-empty above"));
+            for (active, new_mask) in vec.iter_mut().zip(mask_updates) {
+                active.maybe_ruled_out = new_mask;
+            }
+        }
+        for (clause_idx, active) in self.as_slice().iter().enumerate() {
+            let Some(range) = triggered_ranges[clause_idx] else {
                 continue;
             };
-            for target in tests.iter() {
-                let others = || tests.iter().filter(|test| test.name != target.name);
-                if done.contains(&target.name) || !others().all(|test| test.maybe_ruled_out) {
+            let tests = &active.clause.tests;
+            let all_bits = (1u8 << tests.len()) - 1;
+            for (target_idx, target) in tests.iter().enumerate() {
+                let others_mask = all_bits & !(1u8 << target_idx);
+                if (active.maybe_ruled_out & others_mask) != others_mask
+                    || done.contains(&target.name)
+                {
                     continue;
                 }
-                let Some(guards) = others()
-                    .map(|test| Some((current(&test.name)?, test.op.clone())))
+                let Some(guards) = tests
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != target_idx)
+                    .map(|(_, test)| Some((current(&test.name)?, test.op.clone())))
                     .collect::<Option<Box<[_]>>>()
                 else {
                     continue;

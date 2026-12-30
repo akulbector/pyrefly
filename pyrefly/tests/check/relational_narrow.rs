@@ -247,3 +247,39 @@ def nine_clauses(x0: bool, y0: bool, x1: bool, y1: bool, x2: bool, y2: bool, x3:
         assert_type(y8, bool)
 "#,
 );
+
+// Clauses survive a multi-branch merge and overlapping clauses do not drop implied narrows.
+testcase!(
+    test_relation_merging_elif_and_overlapping,
+    r#"
+from typing import Literal, assert_type
+
+def merging_elif(a: int | None, b: int | None, c: int | None, d: int | None, k: int) -> int:
+    if a is None and b is None and c is None and d is None:
+        return 0
+    res = 0
+    if k == 0:
+        res = 1
+    elif k == 1:
+        res = 2
+    elif k == 2:
+        res = 3
+    else:
+        res = 4
+    if a is None and b is None and c is None:
+        assert_type(d, int)
+    return res
+
+def overlapping_and_literal_checks(
+    a: Literal[1] | None, b: int | None, c: int | None
+) -> None:
+    if a is None and b is None:
+        return
+    if a is None and c is None:
+        return
+    # `a != 1` narrows `a` to `None`, which rules out `a is not None` in both clauses.
+    if a != 1:
+        assert_type(b, int)
+        assert_type(c, int)
+"#,
+);

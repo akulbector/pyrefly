@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::sync::Arc;
+
 use pyrefly_config::base::TypedDictKeyNarrowing;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
@@ -2010,6 +2012,27 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
+    /// The element of `ty` at `idx` if `ty` is a concrete tuple (or tuple subclass with concrete
+    /// elements), avoiding facet-chain and subscript synthesis for tuple-union narrowing.
+    pub(crate) fn concrete_tuple_element(&self, ty: &Type, idx: i64) -> Option<Type> {
+        let index_of = |elts: &[Type]| -> Option<Type> {
+            let pos = if idx >= 0 {
+                usize::try_from(idx).ok()?
+            } else {
+                elts.len().checked_sub(idx.unsigned_abs() as usize)?
+            };
+            elts.get(pos).cloned()
+        };
+        match ty {
+            Type::Tuple(Tuple::Concrete(elts)) => index_of(elts),
+            Type::ClassType(cls) => match self.as_tuple(cls) {
+                Some(Tuple::Concrete(elts)) => index_of(&elts),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The members of `ty` if it is a union of tuples of fixed length, whose elements are the
     /// values that unpacking it binds. Narrowing one element of a single tuple selects nothing for
     /// the others, so a single tuple is not one.
@@ -2050,13 +2073,38 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 if self.tuple_union_members(source.ty()).is_none() {
                     return ty.clone();
                 }
-                // The narrow of the other name reports its own errors.
-                let narrowed = self.narrow(source, &narrow.op, range, &self.error_swallower());
-                let element = self.get_facet_chain_type(
-                    &narrowed,
-                    &FacetChain::new(Vec1::new(FacetKind::Index(narrow.index))),
+                // The narrow of the other name reports its own errors. Siblings share `narrow.op`
+                // via `Arc`, so cache the narrowed tuple union across them.
+                let narrowed_ty = self.cached_unpacked_narrow(
+                    narrow.source,
+                    Arc::as_ptr(&narrow.op) as usize,
                     range,
+                    || {
+                        self.narrow(source, &narrow.op, range, &self.error_swallower())
+                            .into_ty()
+                    },
                 );
+                let mut elements = Vec::new();
+                let mut all_concrete = true;
+                self.map_over_union(&narrowed_ty, |member| {
+                    if let Some(el) = self.concrete_tuple_element(member, narrow.index) {
+                        elements.push(el);
+                    } else {
+                        all_concrete = false;
+                    }
+                });
+                let element = if all_concrete {
+                    self.unions(elements)
+                } else {
+                    self.get_facet_chain_type(
+                        &TypeInfo::of_ty(narrowed_ty),
+                        &FacetChain::new(Vec1::new(FacetKind::Index(narrow.index))),
+                        range,
+                    )
+                };
+                if element == *ty {
+                    return ty.clone();
+                }
                 // An `Any` member of the name's type stays as it is. It may stand for a value that
                 // an earlier narrow of the name has already ruled out of the element, such as
                 // `None` after `is not None`, which intersecting would bring back.
@@ -2501,21 +2549,28 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             },
             FacetKind::Index(idx) => {
-                // We synthesize a slice expression for the subscript here.
-                // For negative indices, we must produce `UnaryOp(USub, NumberLiteral(abs))`
-                // to match what the parser generates for e.g. `xs[-1]`.
-                let synthesized_slice = synthesize_int_slice(*idx);
                 match remaining_facets.split_first() {
                     None => match base.type_at_facet(first_facet) {
                         Some(ty) => self.force_for_narrowing(ty, range, errors),
-                        None => self.subscript_infer_for_type(
-                            base.ty(),
-                            &synthesized_slice,
-                            range,
-                            errors,
-                        ),
+                        None => {
+                            if let Some(el) = self.concrete_tuple_element(base.ty(), *idx) {
+                                el
+                            } else {
+                                let synthesized_slice = synthesize_int_slice(*idx);
+                                self.subscript_infer_for_type(
+                                    base.ty(),
+                                    &synthesized_slice,
+                                    range,
+                                    errors,
+                                )
+                            }
+                        }
                     },
                     Some((next_name, remaining_facets)) => {
+                        // We synthesize a slice expression for the subscript here.
+                        // For negative indices, we must produce `UnaryOp(USub, NumberLiteral(abs))`
+                        // to match what the parser generates for e.g. `xs[-1]`.
+                        let synthesized_slice = synthesize_int_slice(*idx);
                         let base_ty = self.subscript_infer(
                             base,
                             &synthesized_slice,

@@ -96,6 +96,7 @@ use crate::binding::binding::BindingLegacyTypeParams;
 use crate::binding::binding::BindingTParamDefault;
 use crate::binding::binding::BindingTParamRestriction;
 use crate::binding::binding::BranchInfo;
+use crate::binding::binding::CorrelatedPath;
 use crate::binding::binding::DjangoRelationClass;
 use crate::binding::binding::ExhaustivenessKind;
 use crate::binding::binding::FirstUse;
@@ -710,13 +711,28 @@ struct DeferredBoundName {
     initialization: ReadInitialization,
 }
 
+/// The source of an `Unpacking`: either an existing unpacked value binding or a merge correlation
+/// that is inserted into the binding table only if a narrow or operation actually reads it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum UnpackingSource {
+    Key(Idx<Key>),
+    LazyCorrelation(usize),
+}
+
+/// A deferred `Binding::Correlation` waiting to be materialized on first use.
+pub(crate) struct PendingCorrelation {
+    pub(crate) key: Key,
+    pub(crate) paths: Box<[CorrelatedPath]>,
+    pub(crate) materialized: Option<Idx<Key>>,
+}
+
 /// The names that an unpacking binds to elements at known positions of its value, or the names
 /// whose phis at a merge are the elements of the union of tuples of their values on each path
-/// (see `Binding::Correlation`).
+/// (see `Binding::Correlation`). Every recorded name has `has_only_own_writes`.
 #[derive(Debug)]
 pub(crate) struct Unpacking {
     /// The unpacked value.
-    pub(crate) source: Idx<Key>,
+    pub(crate) source: UnpackingSource,
     /// Each name, the key of its value (or, for a name that a merge's paths only narrow, of its
     /// narrow), and the index of its element.
     pub(crate) names: Vec<(Name, Idx<Key>, i64)>,
@@ -808,6 +824,8 @@ pub(crate) struct BindingsBuilder<'a> {
     /// merge that correlates several names, by the key of each of those names in it (see
     /// `BindingsBuilder::unpacked_element_narrows`).
     pub(crate) unpackings: SmallMap<Idx<Key>, Arc<Unpacking>>,
+    /// Deferred `Binding::Correlation` entries indexed by `UnpackingSource::LazyCorrelation`.
+    pub(crate) pending_correlations: Vec<PendingCorrelation>,
     /// See `Bindings::correlated_operands`.
     pub(crate) correlated_operands: SmallMap<TextRange, CorrelatedOperands>,
     /// The targets of the walruses bound so far, in the order they were bound, from which an
@@ -1583,6 +1601,7 @@ impl Bindings {
             bool_op_initializations: None,
             condition_writes: SmallMap::new(),
             unpackings: SmallMap::new(),
+            pending_correlations: Vec::new(),
             correlated_operands: SmallMap::new(),
             walrus_targets: Vec::new(),
             promoted_reads: SmallMap::new(),
@@ -4521,6 +4540,43 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Materialize the `Idx<Key>` of an `Unpacking`'s source, inserting its `Binding::Correlation`
+    /// on first use so merges whose correlated names are never narrowed or compared cost nothing.
+    fn resolve_unpacking_source(&mut self, source: UnpackingSource) -> Idx<Key> {
+        match source {
+            UnpackingSource::Key(idx) => idx,
+            UnpackingSource::LazyCorrelation(id) => {
+                if let Some(idx) = self.pending_correlations[id].materialized {
+                    return idx;
+                }
+                let key = self.pending_correlations[id].key.clone();
+                let paths = self.pending_correlations[id].paths.clone();
+                let idx = self.insert_binding(key, Binding::Correlation(paths));
+                self.pending_correlations[id].materialized = Some(idx);
+                idx
+            }
+        }
+    }
+
+    fn bind_single_narrow(
+        &mut self,
+        name: Hashed<&Name>,
+        op: NarrowOp,
+        op_range: TextRange,
+        use_location: NarrowUseLocation,
+    ) {
+        // Narrowing operations should not pin partial types, but they also
+        // should not permanently block pinning. Leave the first-use state
+        // as Undetermined so a subsequent non-narrowing read can still pin.
+        if let Some(initial_idx) = self.lookup_name(name, &mut Usage::Narrow).found() {
+            let narrowed_idx = self.insert_binding(
+                Key::Narrow(Box::new((name.into_key().clone(), op_range, use_location))),
+                Binding::Narrow(initial_idx, Box::new(op), use_location),
+            );
+            self.narrow_in_current_flow(name, narrowed_idx);
+        }
+    }
+
     /// Bind `narrow_ops` in the current flow, then the narrows that the flow's clauses imply once
     /// they apply, which read the narrowed values. Each round also narrows the names unpacked
     /// together with a name it narrows (see `unpacked_element_narrows`). Each round of implied
@@ -4535,24 +4591,36 @@ impl<'a> BindingsBuilder<'a> {
         for (name, (op, range)) in guarded.0 {
             ops.to_mut().and(name, op, range);
         }
-        let mut done = SmallSet::new();
-        while !ops.0.is_empty() {
-            for (name, (op, range)) in self.unpacked_element_narrows(&ops).0 {
-                if !done.contains(&name) {
+        if ops.0.is_empty() {
+            return;
+        }
+        if !self.scopes.has_clauses() {
+            let unpacked = self.unpacked_element_narrows(&ops, None);
+            if ops.0.len() == 1 || unpacked.is_empty() {
+                for (name, (op, op_range)) in ops.0.iter_hashed() {
+                    self.bind_single_narrow(name, op.clone(), *op_range, use_location);
+                }
+                for (name, op, op_range) in unpacked {
+                    self.bind_single_narrow(Hashed::new(&name), op, op_range, use_location);
+                }
+            } else {
+                for (name, op, range) in unpacked {
                     ops.to_mut().and(name, op, range);
                 }
+                for (name, (op, op_range)) in ops.0.iter_hashed() {
+                    self.bind_single_narrow(name, op.clone(), *op_range, use_location);
+                }
+            }
+            return;
+        }
+        let mut done = SmallSet::new();
+        while !ops.0.is_empty() {
+            let unpacked = self.unpacked_element_narrows(&ops, Some(&done));
+            for (name, op, range) in unpacked {
+                ops.to_mut().and(name, op, range);
             }
             for (name, (op, op_range)) in ops.0.iter_hashed() {
-                // Narrowing operations should not pin partial types, but they also
-                // should not permanently block pinning. Leave the first-use state
-                // as Undetermined so a subsequent non-narrowing read can still pin.
-                if let Some(initial_idx) = self.lookup_name(name, &mut Usage::Narrow).found() {
-                    let narrowed_idx = self.insert_binding(
-                        Key::Narrow(Box::new((name.into_key().clone(), *op_range, use_location))),
-                        Binding::Narrow(initial_idx, Box::new(op.clone()), use_location),
-                    );
-                    self.narrow_in_current_flow(name, narrowed_idx);
-                }
+                self.bind_single_narrow(name, op.clone(), *op_range, use_location);
                 done.insert(name.into_key().clone());
             }
             ops = Cow::Owned(self.scopes.implied_narrows(&ops, &done));
@@ -4562,11 +4630,16 @@ impl<'a> BindingsBuilder<'a> {
     /// The narrows that `narrow_ops` imply for the other names of an unpacking that bound a name
     /// they narrow, where each of the names still has the value the unpacking bound it to. The
     /// narrow of one element of a tuple narrows the tuple, and so its other elements.
-    fn unpacked_element_narrows(&self, narrow_ops: &NarrowOps) -> NarrowOps {
-        let mut narrows = NarrowOps::new();
+    fn unpacked_element_narrows(
+        &mut self,
+        narrow_ops: &NarrowOps,
+        done: Option<&SmallSet<Name>>,
+    ) -> Vec<(Name, NarrowOp, TextRange)> {
+        let mut narrows = Vec::new();
         if self.unpackings.is_empty() {
             return narrows;
         }
+        let mut matches = Vec::new();
         for (name, (op, range)) in narrow_ops.0.iter() {
             if op.is_placeholder() {
                 continue;
@@ -4574,26 +4647,43 @@ impl<'a> BindingsBuilder<'a> {
             let Some((idx, unpacking, index)) = self.unpacked_element(name) else {
                 continue;
             };
-            let op = op.for_subject(
-                &NarrowingSubject::Name(name.clone()).with_facet(UnresolvedFacetKind::Index(index)),
-            );
+            matches.push((name.clone(), idx, Arc::clone(unpacking), index, op, *range));
+        }
+        for (name, idx, unpacking, index, op, range) in matches {
+            let mut active_siblings = Vec::new();
             for (other, other_idx, other_index) in &unpacking.names {
-                if *other_idx != idx
-                    && self
-                        .unpacked_element(other)
-                        .is_some_and(|(value, ..)| value == *other_idx)
-                {
-                    let narrow = UnpackedElementNarrow {
-                        source: unpacking.source,
-                        index: *other_index,
-                        op: op.clone(),
-                    };
-                    narrows.and(
-                        other.clone(),
-                        NarrowOp::Atomic(None, AtomicNarrowOp::UnpackedElement(Box::new(narrow))),
-                        *range,
-                    );
+                if *other_idx == idx || done.is_some_and(|done| done.contains(other)) {
+                    continue;
                 }
+                if self
+                    .scopes
+                    .current_flow_indices(other)
+                    .is_some_and(|(val_idx, cur_idx)| {
+                        val_idx == Some(FlowIdx::Key(*other_idx))
+                            || cur_idx == FlowIdx::Key(*other_idx)
+                    })
+                {
+                    active_siblings.push((other, *other_index));
+                }
+            }
+            if active_siblings.is_empty() {
+                continue;
+            }
+            let source = self.resolve_unpacking_source(unpacking.source);
+            let op = Arc::new(op.for_subject(
+                &NarrowingSubject::Name(name).with_facet(UnresolvedFacetKind::Index(index)),
+            ));
+            for (other, other_index) in active_siblings {
+                let narrow = UnpackedElementNarrow {
+                    source,
+                    index: other_index,
+                    op: Arc::clone(&op),
+                };
+                narrows.push((
+                    other.clone(),
+                    NarrowOp::Atomic(None, AtomicNarrowOp::UnpackedElement(Box::new(narrow))),
+                    range,
+                ));
             }
         }
         narrows
@@ -4601,23 +4691,18 @@ impl<'a> BindingsBuilder<'a> {
 
     /// The current value of `name`, or else its current narrow, if an `Unpacking` holds it, with
     /// that unpacking and the index of its element there. A merge whose paths only narrow a name
-    /// holds its narrow, which the merge made, and a later narrow of the name replaces it. A name
-    /// that a call can write, through `global` or `nonlocal`, may no longer hold the value the
-    /// flow has for it, so it has none.
+    /// holds its narrow, which the merge made, and a later narrow of the name replaces it. Names
+    /// that a call can write through `global` or `nonlocal` are excluded when building each
+    /// `Unpacking`.
     fn unpacked_element(&self, name: &Name) -> Option<(Idx<Key>, &Arc<Unpacking>, i64)> {
-        if !self.scopes.has_only_own_writes(name) {
-            return None;
-        }
-        let (idx, unpacking) = [
-            self.scopes.binding_idx_for_name(name).map(|(idx, _)| idx),
-            self.scopes.current_idx_for_name(name),
-        ]
-        .into_iter()
-        .find_map(|idx| match idx? {
-            FlowIdx::Key(idx) => Some((idx, self.unpackings.get(&idx)?)),
-            // The rest of the loop may assign the name.
-            FlowIdx::LoopHead(_) => None,
-        })?;
+        let (val_idx, cur_idx) = self.scopes.current_flow_indices(name)?;
+        let (idx, unpacking) = [val_idx, Some(cur_idx)]
+            .into_iter()
+            .find_map(|idx| match idx? {
+                FlowIdx::Key(idx) => Some((idx, self.unpackings.get(&idx)?)),
+                // The rest of the loop may assign the name.
+                FlowIdx::LoopHead(_) => None,
+            })?;
         let (_, _, index) = unpacking
             .names
             .iter()
@@ -4630,6 +4715,9 @@ impl<'a> BindingsBuilder<'a> {
     /// names whose current values are elements of the value of one `Unpacking` (see
     /// `Bindings::correlated_operands`).
     pub(crate) fn record_correlated_operands(&mut self, x: &Expr) {
+        if self.unpackings.is_empty() {
+            return;
+        }
         let (mut left, rights) = match x {
             Expr::BinOp(x) => (&*x.left, slice::from_ref(&*x.right)),
             Expr::Compare(x) => (x.first_operand(), x.comparators()),
@@ -4641,8 +4729,10 @@ impl<'a> BindingsBuilder<'a> {
                 && let Some((_, other, right_index)) = self.unpacked_element(&right.id)
                 && Arc::ptr_eq(unpacking, other)
             {
+                let source = unpacking.source;
+                let source = self.resolve_unpacking_source(source);
                 let operands = CorrelatedOperands {
-                    source: unpacking.source,
+                    source,
                     left: left_index,
                     right: right_index,
                 };

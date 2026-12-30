@@ -2234,6 +2234,9 @@ pub(crate) struct ThreadState {
     call_site_frames: RefCell<Vec<Option<CallSiteFrame>>>,
     /// The results of call-site inferences. `None` records an inference that gave up.
     call_site_returns: RefCell<FxHashMap<CallSiteKey, Option<Type>>>,
+    /// Single-entry cache for the narrowed tuple union in `AtomicNarrowOp::UnpackedElement`, so
+    /// sibling names narrowed together do not re-narrow the same source tuple union.
+    unpacked_narrow_cache: RefCell<Option<((ExactModuleKey, Idx<Key>, usize, TextRange), Type)>>,
 }
 
 impl ThreadState {
@@ -2253,6 +2256,7 @@ impl ThreadState {
             coinductive_assumptions_used: Cell::new(false),
             call_site_frames: RefCell::new(Vec::new()),
             call_site_returns: RefCell::new(FxHashMap::default()),
+            unpacked_narrow_cache: RefCell::new(None),
         }
     }
 
@@ -2929,6 +2933,38 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // Some lambda parameters have no contextual type in the current solve.
                 self.heap.mk_any_implicit()
             })
+    }
+
+    /// Whether a call-site inference frame is active on this thread.
+    pub(crate) fn has_active_call_site_frame(&self) -> bool {
+        matches!(
+            self.thread_state.call_site_frames.borrow().last(),
+            Some(Some(_))
+        )
+    }
+
+    /// Look up or compute the narrowed tuple-union type for an `UnpackedElement` narrow. Sibling
+    /// names unpacked together share `(source, op_ptr, range)` and are solved consecutively, so a
+    /// single-entry cache avoids repeating the same tuple-union narrow for each sibling.
+    pub(crate) fn cached_unpacked_narrow(
+        &self,
+        source: Idx<Key>,
+        op_ptr: usize,
+        range: TextRange,
+        compute: impl FnOnce() -> Type,
+    ) -> Type {
+        if self.has_active_scc() || self.has_active_call_site_frame() {
+            return compute();
+        }
+        let key = (self.module().key().exact(), source, op_ptr, range);
+        if let Some((cached_key, ty)) = self.thread_state.unpacked_narrow_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return ty.clone();
+        }
+        let ty = compute();
+        *self.thread_state.unpacked_narrow_cache.borrow_mut() = Some((key, ty.clone()));
+        ty
     }
 
     /// Suspend the active call-site frame, if any, while a key outside it is solved, so that its

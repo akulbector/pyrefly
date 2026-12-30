@@ -55,6 +55,7 @@ use crate::binding::binding::UnpackedPosition;
 use crate::binding::binding::UnpackedValue;
 use crate::binding::bindings::BindingsBuilder;
 use crate::binding::bindings::Unpacking;
+use crate::binding::bindings::UnpackingSource;
 use crate::binding::expr::Evaluation;
 use crate::binding::expr::StaticUsage;
 use crate::binding::expr::TypeExpressionContext;
@@ -168,6 +169,15 @@ impl<'a> BindingsBuilder<'a> {
         has_star: bool,
         mut store: Store,
     ) {
+        let may_be_tuple_union = !matches!(
+            &store,
+            Store::Plain(expr)
+                if matches!(expr.as_ref(), Expr::List(_))
+                    || matches!(
+                        expr.as_ref(),
+                        Expr::Tuple(tuple) if !tuple.elts.iter().any(Expr::is_starred_expr)
+                    )
+        );
         let mut unpacked = self.declare_current_idx(Key::Unpack(range));
         self.ensure_store(&mut store, unpacked.usage());
         self.scopes.raise_point(Op::Unpacking);
@@ -201,11 +211,14 @@ impl<'a> BindingsBuilder<'a> {
                 UnpackedPosition::ReverseIndex(i, _) => Some(-(i as i64)),
                 UnpackedPosition::Slice(..) => None,
             };
-            let element = match &target {
-                Target::Owned(Expr::Name(name)) | Target::Borrowed(Expr::Name(name)) => {
-                    index.map(|index| (name.id.clone(), ShortIdentifier::expr_name(name), index))
+            let element = if may_be_tuple_union {
+                match &target {
+                    Target::Owned(Expr::Name(name)) | Target::Borrowed(Expr::Name(name)) => index
+                        .map(|index| (name.id.clone(), ShortIdentifier::expr_name(name), index)),
+                    _ => None,
                 }
-                _ => None,
+            } else {
+                None
             };
             self.bind_target(
                 target,
@@ -221,6 +234,7 @@ impl<'a> BindingsBuilder<'a> {
                 }),
             );
             if let Some((name, identifier, index)) = element
+                && self.scopes.has_only_own_writes(&name)
                 && let Some(idx) = self.promised_idx(&Key::Definition(identifier))
             {
                 names.push((name, idx, index));
@@ -228,7 +242,7 @@ impl<'a> BindingsBuilder<'a> {
         }
         if names.len() > 1 {
             let unpacking = Arc::new(Unpacking {
-                source: unpack_idx,
+                source: UnpackingSource::Key(unpack_idx),
                 names,
             });
             for (_, idx, _) in &unpacking.names {
