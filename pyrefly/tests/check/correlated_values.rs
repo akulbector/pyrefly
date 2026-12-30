@@ -186,6 +186,36 @@ def f(flag: bool, a: int, b: str):
 );
 
 testcase!(
+    test_correlated_operands_after_narrow,
+    r#"
+from typing import assert_type
+def f(flag: bool, a: int, b: int):
+    start = end = None
+    if flag:
+        start = a
+        end = b
+    if start is not None and end is not None:
+        assert_type(end - start, int)
+"#,
+);
+
+testcase!(
+    test_correlated_operands_after_stored_condition,
+    r#"
+from typing import assert_type
+def f(flag: bool, a: int, b: int):
+    start = end = None
+    if flag:
+        start = a
+        end = b
+    ok = start is not None and end is not None
+    if ok:
+        assert_type(end - start, int)
+    assert_type((end - start + 1) if ok else 0, int)
+"#,
+);
+
+testcase!(
     test_correlated_unpacked_operands,
     r#"
 from typing import assert_type
