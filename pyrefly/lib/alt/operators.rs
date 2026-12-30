@@ -652,13 +652,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             );
         }
 
-        self.on_correlated_operands(x.range, &lhs, &rhs, |lhs, rhs| {
+        let operands = x.left.range().cover(x.right.range());
+        self.on_correlated_operands(operands, &lhs, &rhs, |lhs, rhs| {
             self.binop_types(x, lhs, rhs, errors)
         })
     }
 
-    /// The join of `f` on the types of the operands of the operation at `range`. Where the operands
-    /// are names whose values an unpacking or a merge correlates (see
+    /// The join of `f` on the types of two adjacent operands of an operation, which span `range`.
+    /// Where the operands are names whose values an unpacking or a merge correlates (see
     /// `Bindings::correlated_operands`), `f` is applied once to each pair of values they can hold
     /// together, if there are at most `MAX_CORRELATED_OPERANDS` of them, rather than to their
     /// joined types.
@@ -1122,8 +1123,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             );
 
             let right_range = comparator.range();
+            let operands = current_left_range.cover(right_range);
             let result =
-                self.on_correlated_operands(x.range, &current_left, &right, |left, right| {
+                self.on_correlated_operands(operands, &current_left, &right, |left, right| {
                     self.compare_types(x, *op, left, right, current_left_range, right_range, errors)
                 });
             results.push(result);

@@ -2057,7 +2057,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     &FacetChain::new(Vec1::new(FacetKind::Index(narrow.index))),
                     range,
                 );
-                self.intersect_with_fallback(ty, &element, IntersectFallback::Right)
+                // An `Any` member of the name's type stays as it is. It may stand for a value that
+                // an earlier narrow of the name has already ruled out of the element, such as
+                // `None` after `is not None`, which intersecting would bring back.
+                let mut narrowed = Vec::new();
+                self.map_over_union(ty, |member| {
+                    narrowed.push(if member.is_any() {
+                        member.clone()
+                    } else {
+                        self.intersect_with_fallback(member, &element, IntersectFallback::Right)
+                    })
+                });
+                self.unions(narrowed)
             }
             AtomicNarrowOp::WalrusValue(value) => self.get_idx(*value).ty().clone(),
             AtomicNarrowOp::GuardedValue { guard, value } => {

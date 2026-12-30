@@ -157,6 +157,22 @@ def check(value: datetime.datetime | datetime.date, now: datetime.datetime) -> b
 );
 
 testcase!(
+    test_correlated_chained_comparison,
+    r#"
+import datetime
+def check(value: datetime.datetime | datetime.date, now: datetime.datetime) -> bool:
+    lower = now
+    upper = now
+    if isinstance(value, datetime.datetime):
+        pass
+    else:
+        lower = lower.date()
+        upper = upper.date()
+    return lower <= value <= upper
+"#,
+);
+
+testcase!(
     test_correlated_binary_operation,
     r#"
 from typing import assert_type
@@ -212,6 +228,22 @@ def check(value, now: datetime.datetime) -> bool:
         assert isinstance(value, datetime.date)
         lower = lower.date()
     return lower <= value
+"#,
+);
+
+testcase!(
+    test_correlated_keeps_earlier_narrow_of_any,
+    r#"
+from typing import Any, assert_type
+def f(flag: bool, a: Any, b: Any):
+    if flag:
+        x, y = a, b
+    else:
+        x, y = a, None
+    if y is None:
+        return
+    if x == "s":
+        assert_type(y, Any)
 "#,
 );
 

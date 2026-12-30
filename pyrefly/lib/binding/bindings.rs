@@ -1196,10 +1196,11 @@ impl Bindings {
             .map(|(_, idx)| *idx)
     }
 
-    /// The names that the binary operation or single comparison at `range` reads as its operands,
-    /// if their values at the read are the elements of the value of one `Unpacking`: the names
-    /// that one unpacking binds, or that a merge correlates. Their values can then only be the
-    /// elements of the same member of that value.
+    /// The two names that a binary operation or a comparison reads as adjacent operands, from the
+    /// start of the first to the end of the second at `range`, if their values at the read are the
+    /// elements of the value of one `Unpacking`: the names that one unpacking binds, or that a
+    /// merge correlates. Their values can then only be the elements of the same member of that
+    /// value.
     pub(crate) fn correlated_operands(&self, range: TextRange) -> Option<&CorrelatedOperands> {
         self.correlated_operands.get(&range)
     }
@@ -4613,27 +4614,30 @@ impl<'a> BindingsBuilder<'a> {
         Some((idx, unpacking, *index))
     }
 
-    /// Record the operands of `x`, a binary operation or a single comparison, if they are two
+    /// Record each pair of operands of `x`, a binary operation or a comparison, that are two
     /// names whose current values are elements of the value of one `Unpacking` (see
     /// `Bindings::correlated_operands`).
     pub(crate) fn record_correlated_operands(&mut self, x: &Expr) {
-        let (Expr::Name(left), Expr::Name(right)) = (match x {
-            Expr::BinOp(x) => (&*x.left, &*x.right),
-            Expr::Compare(x) if let [right] = x.comparators() => (x.first_operand(), right),
+        let (mut left, rights) = match x {
+            Expr::BinOp(x) => (&*x.left, slice::from_ref(&*x.right)),
+            Expr::Compare(x) => (x.first_operand(), x.comparators()),
             _ => return,
-        }) else {
-            return;
         };
-        if let Some((_, unpacking, left)) = self.unpacked_element(&left.id)
-            && let Some((_, other, right)) = self.unpacked_element(&right.id)
-            && Arc::ptr_eq(unpacking, other)
-        {
-            let operands = CorrelatedOperands {
-                source: unpacking.source,
-                left,
-                right,
-            };
-            self.correlated_operands.insert(x.range(), operands);
+        for right in rights {
+            if let (Expr::Name(left), Expr::Name(right)) = (left, right)
+                && let Some((_, unpacking, left_index)) = self.unpacked_element(&left.id)
+                && let Some((_, other, right_index)) = self.unpacked_element(&right.id)
+                && Arc::ptr_eq(unpacking, other)
+            {
+                let operands = CorrelatedOperands {
+                    source: unpacking.source,
+                    left: left_index,
+                    right: right_index,
+                };
+                self.correlated_operands
+                    .insert(left.range.cover(right.range), operands);
+            }
+            left = right;
         }
     }
 
