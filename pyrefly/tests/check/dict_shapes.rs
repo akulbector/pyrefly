@@ -207,3 +207,58 @@ def f(url: str, tbr, missing: None):
     formats.extend(more)
 "#,
 );
+
+// A key that some joined literals do not name keeps the types of the literals that name it.
+testcase!(
+    test_key_missing_from_some_joined_literals,
+    r#"
+from typing import assert_type
+def f(c: bool, n: int):
+    if c:
+        d = {"id": n, "name": "a", "tags": [n]}
+    else:
+        d = {"id": n, "tags": [n]}
+    if "name" in d:
+        d["name"].upper()
+    for tag in d["tags"]:
+        assert_type(tag, int)
+"#,
+);
+
+// A key that no literal names may have been added by code that the checker does not follow,
+// such as `update()`, so reading it gives `Unknown`.
+testcase!(
+    test_key_added_by_update,
+    r#"
+from typing import Any, assert_type
+def get_kwargs(obj: object, prefix: str, post: bool):
+    params = {"instance": obj, "prefix": prefix}
+    if post:
+        params.update({"data": {"a": "1"}, "save_as_new": True})
+    return params
+def create(obj: object, post: bool):
+    p = get_kwargs(obj, "p", post)
+    if p.get("save_as_new"):
+        assert_type(p["data"], Any)
+        p["data"] = p["data"].copy()
+"#,
+);
+
+// A key that the literal does not name accepts any value, as when an empty dict is filled
+// with a literal and then given more keys.
+testcase!(
+    test_key_missing_from_literal_accepts_any_value,
+    r#"
+from typing import Literal, assert_type
+def f(rows: list[tuple[str, int]]):
+    constraints = {}
+    for name, unique in rows:
+        if name not in constraints:
+            constraints[name] = {"columns": [], "unique": bool(unique), "foreign_key": None}
+        constraints[name]["columns"].append(name)
+        constraints[name]["type"] = "btree"
+    d = {"id": 1}
+    d["label"] = "x"
+    assert_type(d["label"], Literal["x"])
+"#,
+);
