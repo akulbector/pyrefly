@@ -323,6 +323,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // cannot be subclassed, so such a class does not exist.
                     true
                 }
+                (Type::ClassType(_), callable) | (callable, Type::ClassType(_))
+                    if callable.is_toplevel_callable()
+                        && (cannot_subclass(left) || cannot_subclass(right)) =>
+                {
+                    // A class that is not assignable to the callable type does not define a
+                    // compatible `__call__`, and it has no subclass that could add one.
+                    true
+                }
                 _ => {
                     // A common subclass of these two classes cannot exist if neither disjoint base
                     // inherits from the other.
@@ -1273,7 +1281,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Type {
         let (definite, has_dynamic_alternative) =
             self.strip_any_for_narrowing(left, &mut SmallSet::new(), range, errors);
-        self.distribute_over_union(right, |right| {
+        let narrowed = self.distribute_over_union(right, |right| {
             let mut res = Vec::new();
             if let Some(definite) = &definite {
                 res.push(self.narrow_typeis_target_from_definite(definite, right));
@@ -1282,7 +1290,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 res.push(right.clone());
             }
             self.unions(res)
-        })
+        });
+        match &definite {
+            // If no member of a union overlaps `right`, keep the intersection of every member
+            // instead of `Never`, because a subclass of a member may still be a `right`: an `int`
+            // subclass can define `__call__`. Members that cannot overlap `right`, such as final
+            // classes, are still removed.
+            Some(definite) if definite.is_union() && narrowed.is_never() => {
+                self.intersect_with_fallback(definite, right, IntersectFallback::Right)
+            }
+            _ => narrowed,
+        }
     }
 
     fn narrow_is_not_instance(

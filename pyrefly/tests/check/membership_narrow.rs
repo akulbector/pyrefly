@@ -31,17 +31,39 @@ def f(v: A | B) -> None:
     "#,
 );
 
+// A subclass of a non-final class can define `__call__`, so `callable` keeps such a class,
+// intersected with a callable type. Final classes without `__call__` are removed.
 testcase!(
-    bug = "`callable` should keep non-final classes, intersected with a callable type",
     test_callable_non_callable_union,
     r#"
-from typing import assert_type, reveal_type
+from typing import Any, Callable, Never, assert_type, final, reveal_type
+
+@final
+class F: ...
+
+class G: ...
 
 def f(x: int | str) -> None:
     if callable(x):
-        reveal_type(x)  # E: revealed type: Never
+        reveal_type(x)  # E: revealed type: (((...) -> Unknown) & int) | (((...) -> Unknown) & str)
+        assert_type(x(), Any)
     else:
         assert_type(x, int | str)
+
+def final_classes(x: bool | F | G) -> None:
+    if callable(x):
+        reveal_type(x)  # E: revealed type: ((...) -> Unknown) & G
+
+def single_final_class(x: bool) -> None:
+    if callable(x):
+        assert_type(x, Never)
+
+# A member that is callable already is the result, as in mypy and pyright.
+def callable_member(x: int | Callable[[], int]) -> None:
+    if callable(x):
+        assert_type(x, Callable[[], int])
+    else:
+        assert_type(x, int)
     "#,
 );
 
