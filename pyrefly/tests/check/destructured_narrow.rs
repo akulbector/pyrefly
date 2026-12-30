@@ -246,3 +246,17 @@ def f(p: tuple[Literal["a"], int] | tuple[Literal["b"], str], flag: bool) -> Non
             assert_type(payload, int | str)
 "#,
 );
+
+// A narrow that a clause relating several names implies narrows the other names as well.
+testcase!(
+    test_destructured_implied_by_clause,
+    r#"
+from typing import Literal, assert_type
+def f(p: tuple[Literal["a"], int] | tuple[Literal["b"], str], flag: bool) -> None:
+    kind, payload = p
+    if flag or kind == "a":
+        if not flag:
+            assert_type(kind, Literal["a"])
+            assert_type(payload, int)
+"#,
+);

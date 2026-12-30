@@ -1857,6 +1857,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | AtomicNarrowOp::IsNotInstance(_, _)
             | AtomicNarrowOp::IsTruthy
             | AtomicNarrowOp::IsFalsy
+            | AtomicNarrowOp::Implied { .. }
                 if base.is_union()
                     || matches!(base, Type::Overloaded(_))
                     || allow_never_collapse =>
