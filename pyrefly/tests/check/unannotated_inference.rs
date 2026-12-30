@@ -166,3 +166,32 @@ def fill(d, v):
 assert_type(fill({"a": "b"}, 1), Any)
 "#,
 );
+
+testcase!(
+    bug = "An unannotated class-body value should be a default that method assignments add to",
+    test_class_body_default_joined_with_method_values,
+    r#"
+from typing import assert_type
+class TextInput: ...
+class Wrapper:
+    def __init__(self, inner):
+        self.inner = inner
+class Field:
+    widget = TextInput
+    label = None
+    def __init__(self, widget=None, label: str | None = None):
+        widget = widget or self.widget
+        if isinstance(widget, type):
+            widget = widget()
+        self.widget = widget  # E: `TextInput | Unknown` is not assignable to attribute `widget` with type `type[TextInput]`
+        self.label = label
+def f(field: Field) -> None:
+    field.widget = Wrapper(field.widget)  # E: `Wrapper` is not assignable to attribute `widget` with type `type[TextInput]`
+    assert_type(field.label, None)  # E: assert_type(Unknown | None, None) failed
+
+class Annotated:
+    count: int = 0
+    def set(self):
+        self.count = "a"  # E: `Literal['a']` is not assignable to attribute `count` with type `int`
+"#,
+);
