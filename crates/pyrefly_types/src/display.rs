@@ -1923,9 +1923,15 @@ impl Type {
             .expect("unrestricted annotation output accepts all qualified names")
     }
 
-    /// Like `get_annotation_parts`, but decline to emit function-local qualified
-    /// names, which do not identify importable module members.
+    /// Like `get_annotation_parts`, but return `None` for types that source code
+    /// cannot spell: function-local qualified names, which do not identify
+    /// importable module members, `HasAttr`, which no module defines, and a dict
+    /// literal's per-key types, whose `dict[str, V]` display gives every key the
+    /// union of the values.
     pub fn get_annotation_parts_for_edit(&self, env: &dyn TypeEnv) -> Option<Vec<AnnotationPart>> {
+        if self.any(|t| matches!(t, Type::AnonymousTypedDict(_) | Type::HasAttr(_))) {
+            return None;
+        }
         self.format_annotation_parts(env, true).ok()
     }
 
