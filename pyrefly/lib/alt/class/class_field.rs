@@ -5089,6 +5089,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // override error if a child's return is incompatible. We also do *not* relax
                 // `return NotImplemented` (different semantics — that's the dunder-protocol
                 // "defer to other operand" signal).
+                //
+                // Any other inferred parent return type has its implicit literals promoted, so
+                // a parent `return False` (`Literal[False]`) allows a child that returns `bool`.
+                // The literal describes the value that this implementation returns, not a
+                // contract for subclasses. TypeScript widens inferred literal return types the
+                // same way. Call sites still see the literal, because only this check promotes it.
                 let relax_ty = |ty: &mut Type| {
                     let (placeholder_kind, is_async, is_return_inferred) = ty
                         .toplevel_func_metadata()
@@ -5100,8 +5106,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             )
                         })
                         .unwrap_or_default();
-                    if placeholder_kind != BodyKind::RaiseNotImplementedError || !is_return_inferred
-                    {
+                    if !is_return_inferred {
+                        return;
+                    }
+                    if placeholder_kind != BodyKind::RaiseNotImplementedError {
+                        ty.transform_toplevel_callable_signatures(|callable: &mut Callable, _| {
+                            callable.ret = callable.ret.clone().promote(self.stdlib);
+                        });
                         return;
                     }
                     let any_implicit = self.heap.mk_any_implicit();

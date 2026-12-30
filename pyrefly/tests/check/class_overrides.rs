@@ -2367,7 +2367,6 @@ class B(A):
 );
 
 testcase!(
-    bug = "An inferred literal return should allow an override that returns its class",
     test_inferred_literal_return_allows_wider_override,
     r#"
 from typing import Literal, assert_type
@@ -2393,14 +2392,14 @@ assert_type(A().f(0), Literal[False])
 assert_type(A().g(), Literal[1])
 
 class B(A):
-    def f(self, x: int):  # E: overrides parent class `A` in an inconsistent manner
+    def f(self, x: int):
         return decide(x)
-    def g(self) -> int:  # E: overrides parent class `A` in an inconsistent manner
+    def g(self) -> int:
         return 2
-    async def h(self) -> str:  # E: overrides parent class `A` in an inconsistent manner
+    async def h(self) -> str:
         return "b"
     @property
-    def p(self) -> int:  # E: overrides parent class `A` in an inconsistent manner
+    def p(self) -> int:
         return 1
     def q(self) -> str:  # E: overrides parent class `A` in an inconsistent manner
         return "x"
