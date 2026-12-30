@@ -147,10 +147,14 @@ fn basic_fallback() -> ConfigFile {
 
 #[cfg(test)]
 mod tests {
+    use enum_iterator::all;
+    use pyrefly_python::module_path::ModulePath;
     use pyrefly_util::fs_anyhow;
 
     use super::*;
     use crate::base::InferReturnTypes;
+    use crate::error_kind::ErrorKind;
+    use crate::error_kind::Severity;
     use crate::migration::run::MigratedConfigSource;
     use crate::migration::run::MigratedFromKind;
 
@@ -208,6 +212,38 @@ mod tests {
         // Pin the default-globs backfill: Pyrefly must still discover
         // project files even when no nearby config supplies them.
         assert!(!cfg.project_includes.is_empty());
+    }
+
+    /// The fallback checks unannotated code as the default preset does, so no error kind may be
+    /// more severe than it is in either the basic or the default preset.
+    #[test]
+    fn test_fallback_severity_is_at_most_basic_and_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = ModulePath::filesystem(tmp.path().join("a.py"));
+        let errors = |mut cfg: ConfigFile| {
+            cfg.configure();
+            cfg.errors(&path)
+        };
+        let fallback = errors(resolve_unconfigured_config(
+            tmp.path(),
+            UnconfiguredOverride::Auto,
+        ));
+        let basic = errors(resolve_unconfigured_config(
+            tmp.path(),
+            UnconfiguredOverride::Basic,
+        ));
+        let default = errors(resolve_unconfigured_config(
+            tmp.path(),
+            UnconfiguredOverride::Default,
+        ));
+        for kind in all::<ErrorKind>() {
+            assert_eq!(
+                fallback.severity(kind),
+                basic.severity(kind).min(default.severity(kind)),
+                "{kind:?}"
+            );
+        }
+        assert_eq!(fallback.severity(ErrorKind::DivisionByZero), Severity::Warn);
     }
 
     /// Auto + mypy.ini → resolved config is a *full migration*: not just a
