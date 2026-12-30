@@ -297,9 +297,8 @@ def f(post: bool, n: int):
 );
 
 // A key that no literal names may have been added with a value of any type, so reading it with
-// `get`, `pop` or `setdefault` should give `Any`, as reading it with a subscript does.
+// `get`, `pop` or `setdefault` gives `Any`, as reading it with a subscript does.
 testcase!(
-    bug = "get, pop and setdefault on a key that no literal names use the literal's value types",
     test_get_key_missing_from_literal,
     r#"
 from typing import Any, assert_type
@@ -308,12 +307,12 @@ class Downloader:
     def __init__(self, params: dict[str, Any]):
         self.params = {"nocheckcertificate": False}
         self.params.update(params)
-        for hook in self.params.get("progress_hooks", []):  # E: Type `bool` is not iterable
+        for hook in self.params.get("progress_hooks", []):
             print(hook)
 def f():
     d = {"x": 1}
-    assert_type(d.get("y"), int | None)
-    assert_type(d.pop("y"), int)
-    assert_type(d.setdefault("y", "s"), int)  # E: `Literal['s']` is not assignable to parameter `default`
+    assert_type(d.get("y"), Any | None)
+    assert_type(d.pop("y"), Any)
+    assert_type(d.setdefault("y", "s"), Any | str)
 "#,
 );

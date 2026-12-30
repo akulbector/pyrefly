@@ -3060,6 +3060,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// `field.ty | default`. Without a default, a missing key gives `None` for `.get` and
     /// `.setdefault`, so the result is `field.ty | None`, but raises `KeyError` for `.pop`, so the
     /// result is `field.ty`. (`.setdefault` also inserts the key; the result type is the same.)
+    /// A key that the literal does not name may have been added with a value of any type, so its
+    /// `field.ty` is `Any`, as for a subscript read.
     fn anonymous_typed_dict_method_with_literal(
         &self,
         func: &Expr,
@@ -3074,21 +3076,23 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Type::AnonymousTypedDict(td) = obj_ty.ty() else {
             return None;
         };
-        let field = td.field(&Name::new(key.to_str()))?.clone();
+        let field_ty = td
+            .field(&Name::new(key.to_str()))
+            .map_or_else(|| self.heap.mk_any_implicit(), |field| field.ty.clone());
         // A presence-narrowed key (e.g. after `if "x" in d:`) is known to be present, so the
         // value cannot be `None` and any default is unreachable.
         if obj_ty.has_value_less_presence(&FacetKind::Key(key.to_string())) {
-            return Some(field.ty);
+            return Some(field_ty);
         }
         let result = if let Some(default) = args.args.get(1) {
             self.union(
-                field.ty,
+                field_ty,
                 self.expr_infer(default, errors).promote(self.stdlib),
             )
         } else if method == "pop" {
-            field.ty
+            field_ty
         } else {
-            self.heap.mk_optional(field.ty)
+            self.heap.mk_optional(field_ty)
         };
         Some(
             obj_ty

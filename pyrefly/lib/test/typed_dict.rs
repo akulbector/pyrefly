@@ -2405,15 +2405,15 @@ assert_type(x["bar"], Any)
 testcase!(
     test_anonymous_typed_dict_get_literal_key,
     r#"
-from typing import assert_type
+from typing import Any, assert_type
 d = { "x": 1, "y": "2" }
 d = { "x": 2, "y": "3" }  # reassignment makes `d` an anonymous TypedDict
 assert_type(d.get("x"), int | None)
 assert_type(d.get("y"), str | None)
 assert_type(d.get("x", "default"), int | str)
-# unknown keys fall back to dict.get
-assert_type(d.get("missing"), int | str | None)
-assert_type(d.get("missing", b"d"), int | str | bytes)
+# A key that the literal does not name may have been added with a value of any type.
+assert_type(d.get("missing"), Any | None)
+assert_type(d.get("missing", b"d"), Any | bytes)
 "#,
 );
 
@@ -2434,16 +2434,16 @@ assert_type(d.get("y"), str | None)
 testcase!(
     test_anonymous_typed_dict_pop_literal_key,
     r#"
-from typing import assert_type
+from typing import Any, assert_type
 d = { "x": 1, "y": "2" }
 d = { "x": 2, "y": "3" }  # reassignment makes `d` an anonymous TypedDict
 # unlike `.get`, `.pop` raises on a missing key, so the result excludes `None`
 assert_type(d.pop("x"), int)
 assert_type(d.pop("y"), str)
 assert_type(d.pop("x", "default"), int | str)
-# unknown keys fall back to dict.pop
-assert_type(d.pop("missing"), int | str)
-assert_type(d.pop("missing", b"d"), int | str | bytes)
+# A key that the literal does not name may have been added with a value of any type.
+assert_type(d.pop("missing"), Any)
+assert_type(d.pop("missing", b"d"), Any | bytes)
 "#,
 );
 
