@@ -154,9 +154,9 @@ impl TypeHeap {
         }))
     }
 
-    /// Create a `Type::ElementOfTypeVarTuple` from a Quantified.
-    pub fn mk_element_of_type_var_tuple(&self, quantified: Quantified) -> Type {
-        Type::ElementOfTypeVarTuple(quantified)
+    /// Create a `Type::ElementOfTypeVarTuple` from a `TypeVarTuple` (a `Quantified` or a `Var`).
+    pub fn mk_element_of_type_var_tuple(&self, type_var_tuple: Type) -> Type {
+        Type::ElementOfTypeVarTuple(Box::new(type_var_tuple))
     }
 
     /// Create a `Type::SuperInstance` from lookup class and object.

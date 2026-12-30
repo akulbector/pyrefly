@@ -15,6 +15,7 @@ use pyrefly_types::callable::Required;
 use pyrefly_types::lit_int::LitInt;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::literal::LitStyle;
+use pyrefly_types::simplify::union_of_elements;
 use pyrefly_types::special_form::SpecialForm;
 use pyrefly_types::tuple::Tuple;
 use pyrefly_types::types::Type;
@@ -352,6 +353,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Ok(())
     }
 
+    /// Interpret `ty` as a member of a `Union[...]` or `X | Y` type form. An unpacked
+    /// `TypeVarTuple` or tuple stands for each of its element types, so `Union[*tuple[int, str]]`
+    /// is `int | str`.
+    pub(crate) fn union_member(&self, ty: Type) -> Type {
+        match ty {
+            Type::Unpack(inner, UnpackKind::Args) => union_of_elements(&inner, self, self.heap),
+            _ => ty,
+        }
+    }
+
     pub(crate) fn apply_special_form(
         &self,
         special_form: SpecialForm,
@@ -374,11 +385,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 errors,
                 |arg| self.unions(vec![arg, Type::None]),
             ),
-            SpecialForm::Union => {
-                self.heap.mk_type_of(self.unions(
-                    arguments.map(|arg| self.expr_untype(arg, type_argument_context, errors)),
-                ))
-            }
+            SpecialForm::Union => self.heap.mk_type_of(self.unions(arguments.map(|arg| {
+                self.union_member(self.expr_untype(arg, type_argument_context, errors))
+            }))),
             SpecialForm::Tuple => {
                 match self.check_args_and_construct_tuple(arguments, type_form_context, errors) {
                     Some((tuple, _)) => self.heap.mk_type_of(self.heap.mk_tuple(tuple)),

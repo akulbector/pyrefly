@@ -545,9 +545,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     Type::Tuple(Tuple::Unbounded(unbounded_middle)) => {
                         elements.push(*unbounded_middle);
                     }
-                    Type::Quantified(q) if q.is_type_var_tuple() => {
-                        elements.push(self.heap.mk_element_of_type_var_tuple(q.clone()))
-                    }
+                    Type::Quantified(q) if q.is_type_var_tuple() => elements.push(
+                        self.heap
+                            .mk_element_of_type_var_tuple(self.heap.mk_quantified(q)),
+                    ),
                     _ => {
                         // We can't figure out the middle, fall back to `object`
                         elements.push(self.heap.mk_class_type(self.stdlib.object().clone()))

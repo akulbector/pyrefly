@@ -807,18 +807,31 @@ fn collect_tuple_member(ty: &Type, heap: &TypeHeap, out: &mut Vec<Type>) {
     }
 }
 
+/// Collect the element types of `ty`, which is unpacked into a tuple: a tuple, or a
+/// `TypeVarTuple` (a `Quantified`, or a `Var` while it is being solved).
 fn collect_unpacked_member(ty: &Type, heap: &TypeHeap, out: &mut Vec<Type>) {
     match ty {
         Type::Tuple(tuple) => {
             collect_tuple_elements(tuple, heap, out);
         }
         Type::Quantified(q) if q.is_type_var_tuple() => {
-            out.push(heap.mk_element_of_type_var_tuple(q.clone()));
+            out.push(heap.mk_element_of_type_var_tuple(ty.clone()));
+        }
+        Type::Var(_) => {
+            out.push(heap.mk_element_of_type_var_tuple(ty.clone()));
         }
         other => {
             out.push(other.clone());
         }
     }
+}
+
+/// The union of the element types of `ty`, a tuple or a `TypeVarTuple`. This is the meaning of
+/// `Union[*ty]`.
+pub fn union_of_elements(ty: &Type, env: &dyn TypeEnv, heap: &TypeHeap) -> Type {
+    let mut elements = Vec::new();
+    collect_unpacked_member(ty, heap, &mut elements);
+    unions(elements, env, heap)
 }
 
 #[cfg(test)]
@@ -1200,7 +1213,7 @@ mod tests {
                 Type::any_implicit(),
                 Type::any_error(),
                 Type::concrete_tuple(vec![Type::any_implicit(), Type::any_error()]),
-                heap.mk_element_of_type_var_tuple(tvt.as_quantified().unwrap().0.clone()),
+                heap.mk_element_of_type_var_tuple(tvt.clone()),
                 Type::None,
                 Type::any_tuple(),
             ],

@@ -558,7 +558,11 @@ impl TypeConverter<'_> {
             PyreflyType::Intersect(pair) => self.convert(&pair.1),
 
             // --- ElementOfTypeVarTuple → TypeVar ---
-            PyreflyType::ElementOfTypeVarTuple(q) => synthesized_typevar(q.name().as_str()),
+            // Solved types hold a `Quantified`; a `Var` remains only if solving is unfinished.
+            PyreflyType::ElementOfTypeVarTuple(type_var_tuple) => match &**type_var_tuple {
+                PyreflyType::Quantified(q) => synthesized_typevar(q.name().as_str()),
+                _ => self.convert(type_var_tuple),
+            },
 
             // --- ParamSpec-related internal types → TypeVar ---
             PyreflyType::Args(q)

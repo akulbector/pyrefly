@@ -1307,8 +1307,11 @@ pub enum Type {
     /// This is equivalent to Type::TypeVar as a value, but when used
     /// in a type annotation, it becomes Type::Quantified.
     QuantifiedValue(Quantified),
-    /// When we unpack a Type::Quantified TypeVarTuple, this is what we get
-    ElementOfTypeVarTuple(Quantified),
+    /// An element of a `TypeVarTuple`: the union of the types it contains, written
+    /// `Union[*Ts]`. The payload is the `TypeVarTuple` (a `Quantified`, or a `Var` while it is
+    /// being solved). Substituting a tuple for it leaves a tuple payload until the type is
+    /// simplified with `simplify::union_of_elements`.
+    ElementOfTypeVarTuple(Box<Type>),
     TypeGuard(Box<Type>),
     TypeIs(Box<Type>),
     /// Used for special form `Annotated[T, ...]`.
@@ -1697,7 +1700,7 @@ impl Type {
 
     pub fn unbounded_tuple(elt: Type) -> Self {
         if let Type::ElementOfTypeVarTuple(x) = elt {
-            Self::unpacked_tuple(Vec::new(), Type::Quantified(x), Vec::new())
+            Self::unpacked_tuple(Vec::new(), *x, Vec::new())
         } else {
             Type::Tuple(Tuple::Unbounded(Box::new(elt)))
         }
@@ -2303,7 +2306,6 @@ impl Type {
             Type::SelfType(_) => *self = replacement.clone(),
             Type::Quantified(param)
             | Type::QuantifiedValue(param)
-            | Type::ElementOfTypeVarTuple(param)
             | Type::Args(param)
             | Type::Kwargs(param)
             | Type::ArgsValue(param)

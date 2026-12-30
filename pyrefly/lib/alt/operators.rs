@@ -625,7 +625,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             && let Some(l) = self.untype_opt(lhs.clone(), x.left.range(), errors)
             && let Some(r) = self.untype_opt(rhs.clone(), x.right.range(), errors)
         {
-            return self.heap.mk_type_of(self.union(l, r));
+            return self
+                .heap
+                .mk_type_of(self.union(self.union_member(l), self.union_member(r)));
         }
 
         if matches!(x.op, Operator::Div | Operator::FloorDiv | Operator::Mod)

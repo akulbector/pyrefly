@@ -1684,7 +1684,13 @@ impl<'a> TypeDisplayContext<'a> {
             Type::Var(var) => write!(output, "{var}"),
             Type::Quantified(var) => self.fmt_quantified(var, output),
             Type::QuantifiedValue(var) => write!(output, "{}", var.name()),
-            Type::ElementOfTypeVarTuple(var) => write!(output, "ElementOf[{}]", var.name()),
+            Type::ElementOfTypeVarTuple(type_var_tuple) => {
+                let qname = self.get_special_form_qname("Union");
+                output.write_special_form("Union", qname)?;
+                output.write_str("[*")?;
+                self.fmt_helper_generic(type_var_tuple, false, output)?;
+                output.write_str("]")
+            }
             Type::Args(q) if self.render_source_annotation => {
                 write!(output, "{}.args", q.name())
             }

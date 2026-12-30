@@ -2049,9 +2049,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     produced_types.push(middle);
                     produced_types.extend(suffix);
                 }
-                Iterable::OfTypeVarTuple(q) => {
-                    produced_types.push(self.heap.mk_element_of_type_var_tuple(q))
-                }
+                Iterable::OfTypeVarTuple(q) => produced_types.push(
+                    self.heap
+                        .mk_element_of_type_var_tuple(self.heap.mk_quantified(q)),
+                ),
             }
         }
         if produced_types.iter().any(|ty| ty == &gradual_size()) {

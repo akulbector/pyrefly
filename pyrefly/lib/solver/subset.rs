@@ -40,6 +40,7 @@ use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::shaped_array::IntTupleView;
 use pyrefly_types::shaped_array::is_tuple_carrier_shape_middle;
 use pyrefly_types::shaped_array::tuple_carrier_to_shape;
+use pyrefly_types::simplify::union_of_elements;
 use pyrefly_types::special_form::SpecialForm;
 use pyrefly_types::tuple::Tuple;
 use pyrefly_types::type_alias::TypeAliasData;
@@ -2914,6 +2915,35 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                             .mk_class_type(self.type_order.stdlib().object().clone()),
                     ),
                     &want,
+                )
+            }
+            // An argument for `Union[*Ts]` does not show how many elements `Ts` has, and several
+            // arguments could be its elements in any order. So an argument that is an element of
+            // what `Ts` has been solved to so far adds nothing, and any other argument of type `T`
+            // gives `Ts` the lower bound `tuple[T]`. A single argument therefore solves `Ts` to
+            // `tuple[T]`. This comes before splitting a union on the left, so that `int | str`
+            // gives `tuple[int | str]` rather than two conflicting bounds.
+            (_, Type::ElementOfTypeVarTuple(type_var_tuple))
+                if let Type::Var(_) = &**type_var_tuple =>
+            {
+                let mut current = (**type_var_tuple).clone();
+                self.solver
+                    .expand_with_bounds(&mut current, &self.type_order);
+                if !matches!(current, Type::Var(_))
+                    && self
+                        .with_snapshot(&got.collect_maybe_placeholder_vars(), |me| {
+                            me.is_subset_eq(
+                                got,
+                                &union_of_elements(&current, &me.type_order, &me.solver.heap),
+                            )
+                        })
+                        .is_ok()
+                {
+                    return Ok(());
+                }
+                self.is_subset_eq(
+                    &self.solver.heap.mk_concrete_tuple(vec![got.clone()]),
+                    type_var_tuple,
                 )
             }
             (Type::Overloaded(branches), u) => self.is_subset_overloaded(branches, u),
