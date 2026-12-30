@@ -18,6 +18,9 @@ upstream commit `9a18e5519` plus the commits listed here. Every feature has its 
 | 5. Per-key dict types | `dict_shapes.rs` | Dict literals keep per-key types after `append`, in list literals, and when joined at a merge. |
 | 5. `Union[*Ts]` | `union_unpack.rs` | `Union[*Ts]` and `Union[*tuple[...]]`. |
 | 6. Unannotated code | `unannotated_inference.rs` | Return types of calls to unannotated functions are inferred from the arguments. Attribute types join assignments from every method. |
+| 6. Fewer false errors | `dict_shapes.rs`, `class_overrides.rs`, `unannotated_inference.rs` | Later dict literals and `update()` add keys; later appends to an empty list add element types; class-level values are defaults that methods can widen; overrides of `pass`-only base methods may return anything; direct recursion is inferred. |
+| Language server | `pyrefly/lib/test/lsp/inlay_hint.rs` | Hover, completion and go-to-definition show the fork's types. Inlay hints never insert a per-key dict type or `HasAttr`. See [LSP-EVAL.md](LSP-EVAL.md). |
+| Check time | `relational_narrow.rs`, `correlated_values.rs` | Generated worst-case files check at most 1.33 times as long as upstream, down from almost 3 times. See [ROUGH-EDGES.md](ROUGH-EDGES.md). |
 | Defaults | `auto_config.md` | With no config file, inference uses the `default` preset. Errors are no more severe than under `default`. |
 
 Item 1 is [inference-probes/](inference-probes/README.md): 68 probes scored for the fork, upstream,
@@ -47,14 +50,12 @@ upstream costs with `--preset default`.
 ## Known problems
 
 - Attributes set to `None` before their real value still give errors (upstream and pyright do too).
-- Overrides of base methods whose body is `pass` give bad-override errors (upstream reports about
-  1,100 of these on youtube-dl).
-- A class-level default value fixes an attribute's type.
-- A second dict literal with different keys stored into the same empty `{}` gives an error.
-- A dict key that no literal names reads as `Any`, so a misspelled key is not reported.
+- A misspelled dict key is reported only for local dicts that are never passed on, changed or
+  captured. Elsewhere, a key that no literal names reads as `Any`.
 - `pyrefly_extensions` exists only for the type checker. Code must import it under `TYPE_CHECKING`.
 - Nested unpacking (`kind, (x, y) = p`) and names unpacked before a loop do not narrow.
 - Correlated values are not used for call argument lists.
-- Call-site inference does not cross modules.
-- Worst-case generated files check 2 to 2.5 times slower because of the clause and correlation
-  analyses. Real projects show no measurable difference.
+- Call-site inference does not cross modules. ROUGH-EDGES.md explains why it would break incremental
+  checking.
+- In the language server, rechecking youtube-dl after an edit takes 1.5 times as long as upstream.
+- Six probes still fail: see [inference-probes/RESULTS.md](inference-probes/RESULTS.md).
