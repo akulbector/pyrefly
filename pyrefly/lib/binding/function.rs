@@ -1562,6 +1562,18 @@ impl<'a> BindingsBuilder<'a> {
 
         let docstring_range = Docstring::range_from_stmts(x.body.as_slice());
         let calls_super_method = SuperMethodCallFinder::find(&func_name.id, &x.body);
+        let mutated_parameters = {
+            let mut receivers = SmallSet::new();
+            Ast::assigned_receivers(&x.body, &mut |name| {
+                receivers.insert(name);
+            });
+            x.parameters
+                .iter()
+                .map(|param| &param.name().id)
+                .filter(|name| receivers.contains(name))
+                .cloned()
+                .collect()
+        };
         let previous_tracking = mem::replace(&mut self.track_classmethod_uses, false);
         let (
             body_kind,
@@ -1598,6 +1610,7 @@ impl<'a> BindingsBuilder<'a> {
                 body_kind,
                 is_return_inferred,
                 calls_super_method,
+                mutated_parameters,
                 is_unchecked_unannotated,
                 class_key,
                 decorators: decorator_keys.into_boxed_slice(),

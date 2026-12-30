@@ -82,6 +82,7 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
+use thin_vec::ThinVec;
 
 use crate::alt::class::class_field::ClassField;
 use crate::alt::class::variance_inference::VarianceMap;
@@ -169,7 +170,7 @@ assert_words!(BindingYieldFrom, 4);
 assert_bytes!(ReadEntry, 8);
 assert_words!(BindingDecorator, 10);
 assert_bytes!(BindingDecoratedFunction, 24);
-assert_words!(BindingUndecoratedFunction, 15);
+assert_words!(BindingUndecoratedFunction, 16);
 
 #[derive(Clone, Dupe, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum AnyIdx {
@@ -2572,6 +2573,9 @@ pub(crate) struct BindingUndecoratedFunction {
     pub(crate) is_return_inferred: bool,
     /// `true` when the body directly calls `super(...).<this function>(...)`.
     pub(crate) calls_super_method: bool,
+    /// The parameters whose attributes or items the body assigns or deletes, as in
+    /// `cls.__init__ = ...`.
+    pub(crate) mutated_parameters: ThinVec<Name>,
     /// `true` when the function has no annotations and `check-unannotated-defs` is off.
     pub(crate) is_unchecked_unannotated: bool,
     pub(crate) class_key: Option<Idx<KeyClass>>,

@@ -3013,8 +3013,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let args: SmallMap<&Name, &Type> = args.into_iter().collect();
         let mut params = SmallMap::new();
         for param in def.parameters.iter() {
-            // An annotated parameter keeps its type, and a variadic one is not inferred.
-            if param.annotation().is_some() || param.is_variadic() {
+            // An annotated parameter keeps its type, and a variadic one is not inferred. Nor is a
+            // parameter whose attributes or items the body assigns, as `cls.__init__ = ...` does:
+            // the argument's type does not describe the object that the body returns.
+            if param.annotation().is_some()
+                || param.is_variadic()
+                || undecorated.mutated_parameters.contains(&param.name().id)
+            {
                 continue;
             }
             // A parameter that the call does not pass holds its default.

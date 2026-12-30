@@ -603,6 +603,35 @@ impl Ast {
         found
     }
 
+    /// Calls a function on every name whose attribute or item `stmts` assign or delete, as in
+    /// `x.a = 1`, `x[k] += 1` or `del x.a`. Nested function and class bodies are not searched,
+    /// because their names are in another scope.
+    pub fn assigned_receivers<'a>(stmts: &'a [Stmt], f: &mut impl FnMut(&'a Name)) {
+        for stmt in stmts {
+            let targets = match stmt {
+                Stmt::FunctionDef(_) | Stmt::ClassDef(_) => continue,
+                Stmt::Assign(x) => x.targets.as_slice(),
+                Stmt::AnnAssign(x) => slice::from_ref(x.target.as_ref()),
+                Stmt::AugAssign(x) => slice::from_ref(x.target.as_ref()),
+                Stmt::Delete(x) => x.targets.as_slice(),
+                _ => &[],
+            };
+            for target in targets {
+                Self::expr_assignment_targets(target, &mut |target| {
+                    let receiver = match target {
+                        AssignmentTargetKind::Attribute(x) => x.value.as_ref(),
+                        AssignmentTargetKind::Subscript(x) => x.value.as_ref(),
+                        AssignmentTargetKind::Name(_) => return,
+                    };
+                    if let Expr::Name(x) = receiver {
+                        f(&x.id);
+                    }
+                });
+            }
+            stmt.recurse(&mut |x| Self::assigned_receivers(slice::from_ref(x), f));
+        }
+    }
+
     /// Check if a body of statements syntactically contains `yield` or `yield from`
     /// at the current function scope level. Does not descend into nested function
     /// definitions, class definitions, or lambdas, since yields in those scopes
