@@ -1447,6 +1447,55 @@ such as `type(x) is str`, or when the enum overrides methods of `str` or `int`.
 
 </Since>
 
+<Since version="1.6.0">
+
+### `typed-dict-key-narrowing`
+
+Which TypedDicts `"key" in x` removes from a union when `x` has the key.
+
+```python
+from typing import TypedDict
+
+class A(TypedDict):
+    x: int
+
+class B(TypedDict):
+    y: str
+
+def f(v: A | B) -> None:
+    if "x" in v:
+        reveal_type(v)  # "permissive": A, "sound": A | B
+```
+
+TypedDicts are open unless they are `closed=True`, so a `B` may hold an `x` key that it
+does not declare. `"sound"` removes only the closed TypedDicts that do not declare the key.
+`"permissive"` also removes the open ones, as Pyright and TypeScript do, unless no member is
+left.
+
+- Type: `"sound"` | `"permissive"`
+- Default: `"permissive"`
+- Flag equivalent: none
+
+</Since>
+
+<Since version="1.6.0">
+
+### `strict-hasattr-narrowing`
+
+Whether an attribute that only `hasattr` shows to exist has type `object` rather than `Any`.
+
+```python
+def f(o: object) -> None:
+    if hasattr(o, "name"):
+        reveal_type(o.name)  # `Any`, or `object` when this option is true
+```
+
+- Type: `bool`
+- Default: `false`
+- Flag equivalent: none
+
+</Since>
+
 <Since deprecated="1.0.0">
 
 ### `untyped-def-behavior` (deprecated)

@@ -51,6 +51,18 @@ pub enum InferReturnTypes {
     Checked,
 }
 
+/// Controls which TypedDicts `"key" in x` removes from a union when `x` has the key.
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, Clone, Copy, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum TypedDictKeyNarrowing {
+    /// Remove only the closed TypedDicts that do not declare the key. An open TypedDict may hold
+    /// extra keys, so it stays.
+    Sound,
+    /// Also remove the open TypedDicts that do not declare the key, as pyright and TypeScript do.
+    #[default]
+    Permissive,
+}
+
 /// Controls how class decorators affect the type bound to the class name.
 #[derive(
     Debug,
@@ -430,6 +442,15 @@ pub struct ConfigBase {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enum_member_literal_compat: Option<bool>,
 
+    /// Which TypedDicts `"key" in x` removes from a union when `x` has the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed_dict_key_narrowing: Option<TypedDictKeyNarrowing>,
+
+    /// Whether an attribute that only `hasattr` shows to exist has type `object` rather than
+    /// `Any`. Off by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strict_hasattr_narrowing: Option<bool>,
+
     /// Any unknown config items
     #[serde(flatten)]
     pub(crate) extras: ExtraConfigs,
@@ -475,6 +496,8 @@ impl ConfigBase {
             treat_all_caps_as_final: Some(false),
             infer_param_types_from_docstring: Some(false),
             enum_member_literal_compat: Some(true),
+            typed_dict_key_narrowing: Some(TypedDictKeyNarrowing::Permissive),
+            strict_hasattr_narrowing: Some(false),
             type_ignore_unknown_tag_behavior: Some(TypeIgnoreUnknownTagBehavior::Suppress),
             ..Default::default()
         }
@@ -509,6 +532,8 @@ impl ConfigBase {
             treat_all_caps_as_final,
             infer_param_types_from_docstring,
             enum_member_literal_compat,
+            typed_dict_key_narrowing,
+            strict_hasattr_narrowing,
             extras: _,
         } = other;
         macro_rules! fill {
@@ -544,6 +569,8 @@ impl ConfigBase {
             treat_all_caps_as_final,
             infer_param_types_from_docstring,
             enum_member_literal_compat,
+            typed_dict_key_narrowing,
+            strict_hasattr_narrowing,
         );
     }
 

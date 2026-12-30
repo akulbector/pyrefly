@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::base::TypedDictKeyNarrowing;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
@@ -1657,29 +1658,45 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Keep the union members consistent with `key` being present or absent.
+    ///
+    /// With `typed-dict-key-narrowing = "permissive"`, a present key also removes the open
+    /// TypedDicts that do not declare it. They may hold the key as an extra item, so if that
+    /// removes every member, the members are kept as in `"sound"` mode instead of making the
+    /// branch unreachable.
     fn narrow_key_membership(&self, ty: &Type, key: &Name, present: bool) -> Type {
-        self.distribute_over_union(ty, |member| {
-            let Type::ClassType(typed_dict) = member else {
-                return member.clone();
-            };
-            if !self.is_typed_dict_class(typed_dict.class_object()) {
-                return member.clone();
-            }
-            if present {
-                match self.typed_dict_field(typed_dict, key) {
-                    Some(_) => member.clone(),
-                    None => match self.typed_dict_extra_items(typed_dict) {
-                        ExtraItems::Closed => self.heap.mk_never(),
-                        ExtraItems::Default | ExtraItems::Extra(_) => member.clone(),
-                    },
+        let narrow = |remove_open: bool| {
+            self.distribute_over_union(ty, |member| {
+                let Type::ClassType(typed_dict) = member else {
+                    return member.clone();
+                };
+                if !self.is_typed_dict_class(typed_dict.class_object()) {
+                    return member.clone();
                 }
-            } else {
-                match self.typed_dict_field(typed_dict, key) {
-                    Some(field) if field.required => self.heap.mk_never(),
-                    Some(_) | None => member.clone(),
+                if present {
+                    match self.typed_dict_field(typed_dict, key) {
+                        Some(_) => member.clone(),
+                        None => match self.typed_dict_extra_items(typed_dict) {
+                            ExtraItems::Closed => self.heap.mk_never(),
+                            ExtraItems::Default if remove_open => self.heap.mk_never(),
+                            ExtraItems::Default | ExtraItems::Extra(_) => member.clone(),
+                        },
+                    }
+                } else {
+                    match self.typed_dict_field(typed_dict, key) {
+                        Some(field) if field.required => self.heap.mk_never(),
+                        Some(_) | None => member.clone(),
+                    }
                 }
-            }
-        })
+            })
+        };
+        let permissive = present
+            && self.solver().config.typed_dict_key_narrowing == TypedDictKeyNarrowing::Permissive;
+        let narrowed = narrow(permissive);
+        if permissive && narrowed.is_never() {
+            narrow(false)
+        } else {
+            narrowed
+        }
     }
 
     /// Unlike `is_dict_like`, this treats unions member-wise, including a union that is the upper

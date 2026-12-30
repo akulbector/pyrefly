@@ -23,6 +23,7 @@ use pyrefly_build::source_db::map_db::MapDatabase;
 use pyrefly_config::base::ClassDecoratorBehavior;
 use pyrefly_config::base::InferReturnTypes;
 use pyrefly_config::base::Preset;
+use pyrefly_config::base::TypedDictKeyNarrowing;
 use pyrefly_config::base::UntypedDefBehavior;
 use pyrefly_config::config::ConfigFile;
 use pyrefly_config::error::ErrorDisplayConfig;
@@ -180,6 +181,8 @@ pub struct TestEnv {
     treat_all_caps_as_final: bool,
     infer_param_types_from_docstring: bool,
     enum_member_literal_compat: bool,
+    typed_dict_key_narrowing: TypedDictKeyNarrowing,
+    strict_hasattr_narrowing: bool,
     use_shape_comments_and_stubs: bool,
     reveal_type_qualified_names: bool,
     type_ignore_unknown_tag_behavior: TypeIgnoreUnknownTagBehavior,
@@ -282,6 +285,8 @@ impl TestEnv {
             treat_all_caps_as_final: false,
             infer_param_types_from_docstring: false,
             enum_member_literal_compat: true,
+            typed_dict_key_narrowing: TypedDictKeyNarrowing::default(),
+            strict_hasattr_narrowing: false,
             use_shape_comments_and_stubs: true,
             reveal_type_qualified_names: false,
             type_ignore_unknown_tag_behavior: TypeIgnoreUnknownTagBehavior::Suppress,
@@ -661,6 +666,16 @@ impl TestEnv {
         self
     }
 
+    pub fn with_typed_dict_key_narrowing(mut self, narrowing: TypedDictKeyNarrowing) -> Self {
+        self.typed_dict_key_narrowing = narrowing;
+        self
+    }
+
+    pub fn enable_strict_hasattr_narrowing(mut self) -> Self {
+        self.strict_hasattr_narrowing = true;
+        self
+    }
+
     pub fn disable_use_shape_comments_and_stubs(mut self) -> Self {
         self.use_shape_comments_and_stubs = false;
         self
@@ -921,6 +936,8 @@ impl TestEnv {
         config.root.treat_all_caps_as_final = Some(self.treat_all_caps_as_final);
         config.root.infer_param_types_from_docstring = Some(self.infer_param_types_from_docstring);
         config.root.enum_member_literal_compat = Some(self.enum_member_literal_compat);
+        config.root.typed_dict_key_narrowing = Some(self.typed_dict_key_narrowing);
+        config.root.strict_hasattr_narrowing = Some(self.strict_hasattr_narrowing);
         config.use_shape_comments_and_stubs = Some(self.use_shape_comments_and_stubs);
         config.reveal_type_qualified_names = self.reveal_type_qualified_names;
         if !self.replace_imports_with_any.is_empty() {

@@ -548,7 +548,7 @@ fn test_use_shape_comments_and_stubs_config_reload() {
 
 /// Settings that decide what the steps of a module compute: each with two values, the source of a
 /// module, and how many errors the module has with each value.
-const STEP_SETTINGS: [(&str, [(&str, usize); 2], &str); 6] = [
+const STEP_SETTINGS: [(&str, [(&str, usize); 2], &str); 7] = [
     (
         "check-unannotated-defs",
         [("true", 1), ("false", 0)],
@@ -568,6 +568,14 @@ const STEP_SETTINGS: [(&str, [(&str, usize); 2], &str); 6] = [
         "treat-all-caps-as-final",
         [("true", 1), ("false", 0)],
         "FOO = 1\nFOO = 2\n",
+    ),
+    (
+        "typed-dict-key-narrowing",
+        [("\"permissive\"", 0), ("\"sound\"", 1)],
+        "from typing import TypedDict\n\
+         class A(TypedDict):\n    x: int\n\
+         class B(TypedDict):\n    y: str\n\
+         def f(v: A | B):\n    if 'x' in v:\n        a: A = v\n",
     ),
     (
         "enum-member-literal-compat",

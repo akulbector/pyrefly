@@ -7,10 +7,12 @@
 
 //! Narrowing by `"key" in x`, `callable(x)` and `hasattr(x, "name")`.
 
+use pyrefly_config::base::TypedDictKeyNarrowing;
+
+use crate::test::util::TestEnv;
 use crate::testcase;
 
 testcase!(
-    bug = "An open TypedDict that does not declare the key should be removed by default",
     test_in_typed_dict_union,
     r#"
 from typing import Literal, TypedDict, assert_type
@@ -23,11 +25,52 @@ class B(TypedDict):
     kind: Literal["b"]
     y: str
 
+class C(TypedDict, extra_items=int):
+    z: str
+
+def f(v: A | B) -> None:
+    if "x" in v:
+        assert_type(v, A)
+    else:
+        assert_type(v, B)
+
+# A TypedDict that declares extra items may hold the key.
+def extra_items(v: A | C) -> None:
+    if "x" in v:
+        assert_type(v, A | C)
+
+# If no member declares the key, the members stay, so the branch is not unreachable.
+def no_member_declares_key(v: A | B) -> None:
+    if "w" in v:
+        assert_type(v, A | B)
+    "#,
+);
+
+// An open TypedDict may hold the key as an extra item, so only closed TypedDicts are removed.
+testcase!(
+    test_in_typed_dict_union_sound,
+    TestEnv::new().with_typed_dict_key_narrowing(TypedDictKeyNarrowing::Sound),
+    r#"
+from typing import TypedDict, assert_type
+
+class A(TypedDict):
+    x: int
+
+class B(TypedDict):
+    y: str
+
+class Closed(TypedDict, closed=True):
+    y: str
+
 def f(v: A | B) -> None:
     if "x" in v:
         assert_type(v, A | B)
     else:
         assert_type(v, B)
+
+def closed(v: A | Closed) -> None:
+    if "x" in v:
+        assert_type(v, A)
     "#,
 );
 
@@ -68,7 +111,6 @@ def callable_member(x: int | Callable[[], int]) -> None:
 );
 
 testcase!(
-    bug = "An attribute that `hasattr` proves to exist should have type `object` when strict",
     test_hasattr_attribute_type,
     r#"
 from typing import Any, assert_type
@@ -76,5 +118,26 @@ from typing import Any, assert_type
 def f(o: object) -> None:
     if hasattr(o, "name"):
         assert_type(o.name, Any)
+    "#,
+);
+
+testcase!(
+    test_hasattr_attribute_type_strict,
+    TestEnv::new().enable_strict_hasattr_narrowing(),
+    r#"
+from typing import assert_type
+
+class N:
+    name: str
+
+def f(o: object) -> None:
+    if hasattr(o, "name"):
+        assert_type(o.name, object)
+        o.name.upper()  # E: Object of class `object` has no attribute `upper`
+
+# A member that declares the attribute keeps its type for it.
+def union(o: N | int) -> None:
+    if hasattr(o, "name"):
+        assert_type(o.name, str | object)
     "#,
 );

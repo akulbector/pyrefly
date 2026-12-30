@@ -20,6 +20,7 @@ use crossbeam_utils::CachePadded;
 use itertools::Either;
 use itertools::Itertools;
 use pyrefly_config::base::ClassDecoratorBehavior;
+use pyrefly_config::base::TypedDictKeyNarrowing;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::module_key::ModuleKey;
 use pyrefly_types::callable::Callable;
@@ -581,6 +582,8 @@ pub(crate) struct SolverConfig {
     pub(crate) legacy_overload_expansion: bool,
     pub(crate) legacy_generator_send_type: bool,
     pub(crate) enum_member_literal_compat: bool,
+    pub(crate) typed_dict_key_narrowing: TypedDictKeyNarrowing,
+    pub(crate) strict_hasattr_narrowing: bool,
     pub(crate) reveal_type_qualified_names: bool,
 }
 
@@ -5465,6 +5468,8 @@ mod tests {
             legacy_overload_expansion: false,
             legacy_generator_send_type: false,
             enum_member_literal_compat: true,
+            typed_dict_key_narrowing: TypedDictKeyNarrowing::default(),
+            strict_hasattr_narrowing: false,
             reveal_type_qualified_names: false,
         });
         let uniques = UniqueFactory::new();

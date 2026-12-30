@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::base::TypedDictKeyNarrowing;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
@@ -2683,8 +2684,10 @@ def test(foo: Foo | Bar) -> None:
 "#,
 );
 
+// In "sound" mode, an open TypedDict that does not declare the key may still hold it.
 testcase!(
     test_typed_dict_open_contains_narrowing,
+    TestEnv::new().with_typed_dict_key_narrowing(TypedDictKeyNarrowing::Sound),
     r#"
 from typing import TypedDict, assert_type
 

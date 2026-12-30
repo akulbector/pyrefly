@@ -3162,10 +3162,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | Type::Falsy
             | Type::Truthy
             | Type::Ellipsis => {}
+            // `hasattr` does not say what type the attribute has.
             Type::HasAttr(name) => acc.push(AttributeBase1::WithAttribute(
                 self.stdlib.object().clone(),
                 name,
-                self.heap.mk_any_implicit(),
+                if self.solver().config.strict_hasattr_narrowing {
+                    self.heap.mk_class_type(self.stdlib.object().clone())
+                } else {
+                    self.heap.mk_any_implicit()
+                },
             )),
         }
     }

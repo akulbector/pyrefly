@@ -88,6 +88,7 @@ use crate::base::ExtraConfigs;
 use crate::base::InferReturnTypes;
 use crate::base::Preset;
 use crate::base::RecursionLimitConfig;
+use crate::base::TypedDictKeyNarrowing;
 use crate::environment::environment::PythonEnvironment;
 use crate::environment::interpreters::Interpreters;
 use crate::error::ErrorConfig;
@@ -1668,6 +1669,20 @@ impl ConfigFile {
         self.resolved(path)
             .settings
             .infer_param_types_from_docstring
+            .expect(RESOLVED_SETTING)
+    }
+
+    pub fn typed_dict_key_narrowing(&self, path: &ModulePath) -> TypedDictKeyNarrowing {
+        self.resolved(path)
+            .settings
+            .typed_dict_key_narrowing
+            .expect(RESOLVED_SETTING)
+    }
+
+    pub fn strict_hasattr_narrowing(&self, path: &ModulePath) -> bool {
+        self.resolved(path)
+            .settings
+            .strict_hasattr_narrowing
             .expect(RESOLVED_SETTING)
     }
 
@@ -3392,6 +3407,8 @@ mod tests {
                     treat_all_caps_as_final: None,
                     infer_param_types_from_docstring: None,
                     enum_member_literal_compat: None,
+                    typed_dict_key_narrowing: None,
+                    strict_hasattr_narrowing: None,
                 },
                 source_db: Default::default(),
                 fallback_source_db: Default::default(),
@@ -3429,6 +3446,8 @@ mod tests {
                         treat_all_caps_as_final: None,
                         infer_param_types_from_docstring: None,
                         enum_member_literal_compat: None,
+                        typed_dict_key_narrowing: None,
+                        strict_hasattr_narrowing: None,
                     }
                 }],
                 coverage: CoverageConfig {
@@ -4334,6 +4353,8 @@ output-format = "omit-errors"
                 treat_all_caps_as_final: None,
                 infer_param_types_from_docstring: None,
                 enum_member_literal_compat: None,
+                typed_dict_key_narrowing: None,
+                strict_hasattr_narrowing: None,
             },
             sub_configs: vec![
                 SubConfig {
@@ -6384,6 +6405,8 @@ output-format = "omit-errors"
                 treat_all_caps_as_final: None,
                 infer_param_types_from_docstring: None,
                 enum_member_literal_compat: None,
+                typed_dict_key_narrowing: None,
+                strict_hasattr_narrowing: None,
             },
             sub_configs: vec![],
             ..Default::default()
@@ -6431,6 +6454,8 @@ output-format = "omit-errors"
                 treat_all_caps_as_final: None,
                 infer_param_types_from_docstring: None,
                 enum_member_literal_compat: None,
+                typed_dict_key_narrowing: None,
+                strict_hasattr_narrowing: None,
             },
             sub_configs: vec![],
             ..Default::default()

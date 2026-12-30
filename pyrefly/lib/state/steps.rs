@@ -19,6 +19,7 @@ use pyrefly_build::handle::Handle;
 use pyrefly_config::base::ClassDecoratorBehavior;
 use pyrefly_config::base::InferReturnTypes;
 use pyrefly_config::base::RecursionLimitConfig;
+use pyrefly_config::base::TypedDictKeyNarrowing;
 use pyrefly_config::config::ConfigFile;
 use pyrefly_python::ignore::PhysicalLines;
 use pyrefly_python::module_key::ModuleKey;
@@ -76,6 +77,8 @@ pub(crate) struct StepSettings {
     treat_all_caps_as_final: bool,
     infer_param_types_from_docstring: bool,
     enum_member_literal_compat: bool,
+    typed_dict_key_narrowing: TypedDictKeyNarrowing,
+    strict_hasattr_narrowing: bool,
     reveal_type_qualified_names: bool,
     recursion_limit_config: Option<RecursionLimitConfig>,
     /// Whether to look for overlapping overloads. Only a module whose errors are computed needs it.
@@ -97,6 +100,8 @@ impl StepSettings {
             treat_all_caps_as_final: config.treat_all_caps_as_final(path),
             infer_param_types_from_docstring: config.infer_param_types_from_docstring(path),
             enum_member_literal_compat: config.enum_member_literal_compat(path),
+            typed_dict_key_narrowing: config.typed_dict_key_narrowing(path),
+            strict_hasattr_narrowing: config.strict_hasattr_narrowing(path),
             reveal_type_qualified_names: config.reveal_type_qualified_names,
             recursion_limit_config: config.recursion_limit_config(),
             overload_check_required: require.compute_errors()
@@ -751,6 +756,8 @@ impl Step {
             legacy_overload_expansion: ctx.settings.legacy_overload_expansion,
             legacy_generator_send_type: ctx.settings.legacy_generator_send_type,
             enum_member_literal_compat: ctx.settings.enum_member_literal_compat,
+            typed_dict_key_narrowing: ctx.settings.typed_dict_key_narrowing,
+            strict_hasattr_narrowing: ctx.settings.strict_hasattr_narrowing,
             reveal_type_qualified_names: ctx.settings.reveal_type_qualified_names,
         });
         let enable_index = ctx.require.keep_index();
