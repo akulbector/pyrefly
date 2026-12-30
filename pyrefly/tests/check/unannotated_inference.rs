@@ -167,8 +167,9 @@ assert_type(fill({"a": "b"}, 1), Any)
 "#,
 );
 
+// An unannotated class-body value is a default, and the values that methods assign add to its
+// type. An annotated class-body value stays the declared type.
 testcase!(
-    bug = "An unannotated class-body value should be a default that method assignments add to",
     test_class_body_default_joined_with_method_values,
     r#"
 from typing import assert_type
@@ -183,11 +184,11 @@ class Field:
         widget = widget or self.widget
         if isinstance(widget, type):
             widget = widget()
-        self.widget = widget  # E: `TextInput | Unknown` is not assignable to attribute `widget` with type `type[TextInput]`
+        self.widget = widget
         self.label = label
 def f(field: Field) -> None:
-    field.widget = Wrapper(field.widget)  # E: `Wrapper` is not assignable to attribute `widget` with type `type[TextInput]`
-    assert_type(field.label, None)  # E: assert_type(Unknown | None, None) failed
+    field.widget = Wrapper(field.widget)
+    assert_type(field.label, str | None)
 
 class Annotated:
     count: int = 0

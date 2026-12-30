@@ -4257,6 +4257,14 @@ pub(crate) enum ClassFieldDefinition {
         value: Box<ExprOrBinding>,
         annotation: Option<Idx<KeyAnnotation>>,
         alias_of: Option<Name>,
+        /// When neither the class body nor the methods annotate the field, the values that
+        /// methods assign to it through `self` or `cls`. They add to the type of `value`, which
+        /// is then only a default.
+        method_values: Vec<ExprOrBinding>,
+        /// The index in `method_values` where the assignments in methods that are not
+        /// constructors begin. Constructor assignments come first because constructors are
+        /// processed first.
+        other_method_values_start: u32,
     },
     /// Defined by a `def` form. Because of decorators it may not
     /// actually *be* a method, hence the name `MethodLike`.

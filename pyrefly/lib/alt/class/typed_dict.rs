@@ -1088,6 +1088,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 value: _,
                 annotation,
                 alias_of: _,
+                method_values: _,
+                other_method_values_start: _,
             } => (annotation.as_ref(), false),
             _ => (None, false),
         };

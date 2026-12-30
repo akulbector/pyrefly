@@ -1287,6 +1287,8 @@ impl Query {
                             value,
                             annotation,
                             alias_of: _,
+                            method_values: _,
+                            other_method_values_start: _,
                         } => {
                             annotation
                                 .and_then(|idx| answers.get_idx(idx))

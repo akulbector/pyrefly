@@ -1188,11 +1188,15 @@ impl<'a> BindingsBuilder<'a> {
                     value: Box::new(value),
                     annotation,
                     alias_of: None,
+                    method_values: Vec::new(),
+                    other_method_values_start: 0,
                 },
                 (None, true) => ClassFieldDefinition::AssignedInBody {
                     value: Box::new(ExprOrBinding::Binding(Binding::Any(AnyStyle::Implicit))),
                     annotation,
                     alias_of: None,
+                    method_values: Vec::new(),
+                    other_method_values_start: 0,
                 },
                 (None, false) => match annotation {
                     Some(annotation) => ClassFieldDefinition::DeclaredByAnnotation {

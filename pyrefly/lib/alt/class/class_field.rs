@@ -2086,6 +2086,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ClassFieldDefinition::AssignedInBody {
                 value,
                 annotation: annot,
+                method_values,
+                other_method_values_start,
                 ..
             } => {
                 let mut direct_annotation = annot.map(|a| self.get_idx(a).annotation.clone());
@@ -2284,7 +2286,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         })
                         .map(Box::new),
                 );
-                let (value_ty, annotation, is_inherited) = self.analyze_class_field_value(
+                let (mut value_ty, annotation, is_inherited) = self.analyze_class_field_value(
                     value,
                     class,
                     name,
@@ -2293,6 +2295,51 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     range,
                     errors,
                 );
+                // A plain value that nothing annotates or inherits is a default, and the values
+                // that methods assign add to its type. Class kinds that give class-body values
+                // their own meaning, and values that are descriptors or callables, are left as
+                // they are. The binding step collects `method_values` only when neither the class
+                // body nor the methods annotate the field.
+                if !method_values.is_empty()
+                    && annotation.is_none()
+                    && matches!(is_inherited, IsInherited::No)
+                    && !metadata.is_enum()
+                    && !metadata.is_django_model()
+                    && !metadata.is_protocol()
+                    && metadata.dataclass_metadata().is_none()
+                    && self
+                        .get_inherited_field_and_annotation(class, name)
+                        .0
+                        .is_none()
+                    && !value_ty.as_unions().iter().any(|ty| {
+                        ty.is_toplevel_callable()
+                            || matches!(ty, Type::ClassType(cls)
+                                if self.has_instance_special_method(cls, &dunder::GET)
+                                    || self.has_instance_special_method(cls, &dunder::SET))
+                    })
+                {
+                    let (method_ty, _, _) = self.join_assigned_values(
+                        method_values
+                            .iter()
+                            .enumerate()
+                            .map(|(i, value)| (value, i >= *other_method_values_start as usize)),
+                        class,
+                        name,
+                        None,
+                        MethodSelfKind::Instance,
+                        range,
+                        errors,
+                    );
+                    // A bare `None` default is `None` plus an unknown type. As in methods, it
+                    // adds only `None` when the methods give a type.
+                    value_ty = if method_ty.is_never() {
+                        value_ty
+                    } else if matches!(value.as_ref(), ExprOrBinding::Expr(Expr::NoneLiteral(_))) {
+                        self.union(self.heap.mk_none(), method_ty)
+                    } else {
+                        self.union(value_ty, method_ty)
+                    };
+                }
                 (
                     initialization,
                     false,
@@ -2361,122 +2408,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     MethodSelfKind::Instance => ClassFieldInitialization::Method,
                 };
 
-                // Solve the type of each collected assignment and union them.
-                let mut union_types = Vec::new();
-                let mut overall_annotation = None;
-                let mut overall_is_inherited = IsInherited::No;
-                // Bare `None` values come last, so that the types of the other values are known
-                // when they are reached.
-                let (bare_nones, others): (Vec<_>, Vec<_>) = values
-                    .iter()
-                    .enumerate()
-                    .map(|(i, value)| (value, i >= *other_method_values_start as usize))
-                    .partition(|(value, _)| {
-                        matches!(value, ExprOrBinding::Expr(Expr::NoneLiteral(_)))
-                    });
-                for (value, from_other_method) in others.into_iter().chain(bare_nones) {
-                    if union_types.iter().any(|ty: &Type| !ty.is_none())
-                        && matches!(value, ExprOrBinding::Expr(Expr::NoneLiteral(_)))
-                    {
-                        // A bare `None` alone is inferred as `None` plus an unknown type. Here
-                        // another assignment gives a type other than `None`, so `None` adds only
-                        // `None`, or nothing when an annotation or an inherited type is the type.
-                        if matches!(overall_is_inherited, IsInherited::No)
-                            && overall_annotation
-                                .as_ref()
-                                .is_none_or(|ann: &Annotation| ann.ty.is_none())
-                        {
-                            union_types.push(self.heap.mk_none());
-                        }
-                        continue;
-                    }
-                    let (value_ty, annotation, is_inherited) = self.analyze_class_field_value(
-                        value,
+                let (value_ty, overall_annotation, overall_is_inherited) = self
+                    .join_assigned_values(
+                        values
+                            .iter()
+                            .enumerate()
+                            .map(|(i, value)| (value, i >= *other_method_values_start as usize)),
                         class,
                         name,
                         direct_annotation.as_ref(),
-                        true,
+                        *receiver_kind,
                         range,
                         errors,
                     );
-                    // Promote each assigned value before unioning them, rather than promoting
-                    // the finished union. Promoting first means a literal can never be absorbed
-                    // by a wider member before promotion has had a chance to widen it, which
-                    // would leave an explicit type that promotion is not allowed to touch.
-                    //
-                    // A value whose annotation fixes its type keeps it: an explicit type is the
-                    // declaration, and a read-only value cannot be reassigned so its literal is
-                    // not over-precise.
-                    let annotation_fixes_type = annotation.as_ref().is_some_and(|ann| {
-                        ann.ty.is_some()
-                            || ann.is_final()
-                            || ann.has_qualifier(&Qualifier::ReadOnly)
-                    });
-                    if from_other_method {
-                        // Outside the constructors, a value that fits the known part of the
-                        // earlier values' type adds nothing. Then it cannot make unknown parts
-                        // precise, such as the elements of a `list[Unknown]`, and a literal that
-                        // fits a declared literal type is not promoted, which is why the fit is
-                        // checked before promotion. The earlier values' `Unknown` members are
-                        // left out because every value fits them.
-                        let known_ty = self.unions(
-                            union_types
-                                .iter()
-                                .flat_map(|ty| ty.as_unions())
-                                .filter(|ty| !matches!(ty, Type::Any(AnyStyle::Implicit)))
-                                .cloned()
-                                .collect(),
-                        );
-                        if self.is_subset_eq(&value_ty, &known_ty) {
-                            continue;
-                        }
-                    }
-                    let value_ty = if annotation_fixes_type {
-                        value_ty
-                    } else {
-                        value_ty.promote(self.stdlib)
-                    };
-                    if from_other_method {
-                        // A value that depends on the method's own type parameters cannot
-                        // describe the attribute, and an unknown type, such as an unannotated
-                        // parameter or a read of the attribute that is still being inferred,
-                        // does not widen the type that the constructors give. The constructors'
-                        // type checks these assignments instead.
-                        let method_tparam_errors = self.error_collector();
-                        if matches!(receiver_kind, MethodSelfKind::Instance) {
-                            self.check_and_sanitize_type_parameters(
-                                class,
-                                value_ty.clone(),
-                                name,
-                                range,
-                                &method_tparam_errors,
-                            );
-                        }
-                        if !method_tparam_errors.is_empty() {
-                            continue;
-                        }
-                        union_types.extend(
-                            value_ty
-                                .as_unions()
-                                .iter()
-                                .filter(|ty| !matches!(ty, Type::Any(AnyStyle::Implicit)))
-                                .cloned(),
-                        );
-                    } else {
-                        union_types.push(value_ty);
-                    }
-                    if overall_annotation.is_none() {
-                        overall_annotation = annotation;
-                    }
-                    if matches!(is_inherited, IsInherited::Maybe) {
-                        overall_is_inherited = IsInherited::Maybe;
-                    }
-                }
-                let mut value_ty = self.unions(union_types);
-                if matches!(receiver_kind, MethodSelfKind::Instance) {
-                    value_ty = self
-                        .check_and_sanitize_type_parameters(class, value_ty, name, range, errors);
-                }
                 (
                     initialization,
                     false,
@@ -3585,6 +3529,132 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             });
         (found_field, annotation)
+    }
+
+    /// Join the types of the values assigned to an attribute in the class body and in methods.
+    /// Each value comes with whether it is assigned in a method that is not a constructor.
+    /// Returns the joined type with the first annotation and inherited status that the values
+    /// have.
+    fn join_assigned_values<'v>(
+        &self,
+        values: impl Iterator<Item = (&'v ExprOrBinding, bool)>,
+        class: &Class,
+        name: &Name,
+        direct_annotation: Option<&Annotation>,
+        receiver_kind: MethodSelfKind,
+        range: TextRange,
+        errors: &ErrorCollector,
+    ) -> (Type, Option<Annotation>, IsInherited) {
+        // Solve the type of each collected assignment and union them.
+        let mut union_types = Vec::new();
+        let mut overall_annotation = None;
+        let mut overall_is_inherited = IsInherited::No;
+        // Bare `None` values come last, so that the types of the other values are known
+        // when they are reached.
+        let (bare_nones, others): (Vec<_>, Vec<_>) = values
+            .partition(|(value, _)| matches!(value, ExprOrBinding::Expr(Expr::NoneLiteral(_))));
+        for (value, from_other_method) in others.into_iter().chain(bare_nones) {
+            if union_types.iter().any(|ty: &Type| !ty.is_none())
+                && matches!(value, ExprOrBinding::Expr(Expr::NoneLiteral(_)))
+            {
+                // A bare `None` alone is inferred as `None` plus an unknown type. Here
+                // another assignment gives a type other than `None`, so `None` adds only
+                // `None`, or nothing when an annotation or an inherited type is the type.
+                if matches!(overall_is_inherited, IsInherited::No)
+                    && overall_annotation
+                        .as_ref()
+                        .is_none_or(|ann: &Annotation| ann.ty.is_none())
+                {
+                    union_types.push(self.heap.mk_none());
+                }
+                continue;
+            }
+            let (value_ty, annotation, is_inherited) = self.analyze_class_field_value(
+                value,
+                class,
+                name,
+                direct_annotation,
+                true,
+                range,
+                errors,
+            );
+            // Promote each assigned value before unioning them, rather than promoting
+            // the finished union. Promoting first means a literal can never be absorbed
+            // by a wider member before promotion has had a chance to widen it, which
+            // would leave an explicit type that promotion is not allowed to touch.
+            //
+            // A value whose annotation fixes its type keeps it: an explicit type is the
+            // declaration, and a read-only value cannot be reassigned so its literal is
+            // not over-precise.
+            let annotation_fixes_type = annotation.as_ref().is_some_and(|ann| {
+                ann.ty.is_some() || ann.is_final() || ann.has_qualifier(&Qualifier::ReadOnly)
+            });
+            if from_other_method {
+                // Outside the constructors, a value that fits the known part of the
+                // earlier values' type adds nothing. Then it cannot make unknown parts
+                // precise, such as the elements of a `list[Unknown]`, and a literal that
+                // fits a declared literal type is not promoted, which is why the fit is
+                // checked before promotion. The earlier values' `Unknown` members are
+                // left out because every value fits them.
+                let known_ty = self.unions(
+                    union_types
+                        .iter()
+                        .flat_map(|ty| ty.as_unions())
+                        .filter(|ty| !matches!(ty, Type::Any(AnyStyle::Implicit)))
+                        .cloned()
+                        .collect(),
+                );
+                if self.is_subset_eq(&value_ty, &known_ty) {
+                    continue;
+                }
+            }
+            let value_ty = if annotation_fixes_type {
+                value_ty
+            } else {
+                value_ty.promote(self.stdlib)
+            };
+            if from_other_method {
+                // A value that depends on the method's own type parameters cannot
+                // describe the attribute, and an unknown type, such as an unannotated
+                // parameter or a read of the attribute that is still being inferred,
+                // does not widen the type that the constructors give. The constructors'
+                // type checks these assignments instead.
+                let method_tparam_errors = self.error_collector();
+                if matches!(receiver_kind, MethodSelfKind::Instance) {
+                    self.check_and_sanitize_type_parameters(
+                        class,
+                        value_ty.clone(),
+                        name,
+                        range,
+                        &method_tparam_errors,
+                    );
+                }
+                if !method_tparam_errors.is_empty() {
+                    continue;
+                }
+                union_types.extend(
+                    value_ty
+                        .as_unions()
+                        .iter()
+                        .filter(|ty| !matches!(ty, Type::Any(AnyStyle::Implicit)))
+                        .cloned(),
+                );
+            } else {
+                union_types.push(value_ty);
+            }
+            if overall_annotation.is_none() {
+                overall_annotation = annotation;
+            }
+            if matches!(is_inherited, IsInherited::Maybe) {
+                overall_is_inherited = IsInherited::Maybe;
+            }
+        }
+        let mut value_ty = self.unions(union_types);
+        if matches!(receiver_kind, MethodSelfKind::Instance) {
+            value_ty =
+                self.check_and_sanitize_type_parameters(class, value_ty, name, range, errors);
+        }
+        (value_ty, overall_annotation, overall_is_inherited)
     }
 
     /// Compute the type, final annotation (direct or inherited), and inheritance status for a field

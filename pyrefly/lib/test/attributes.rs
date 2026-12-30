@@ -5248,6 +5248,8 @@ def f(a: A):
     "#,
 );
 
+// An annotated class-body value is the declared type. An unannotated one is a default, and the
+// values that methods assign add to its type.
 testcase!(
     test_class_level_attribute_priority,
     r#"
@@ -5262,9 +5264,9 @@ def f(a: A):
 class B:
     val = 1
     def __init__(self):
-        self.val = "string"  # E: `Literal['string']` is not assignable to attribute `val` with type `int`
+        self.val = "string"
 def f2(b: B):
-    assert_type(b.val, int)
+    assert_type(b.val, int | str)
     "#,
 );
 
@@ -5406,10 +5408,10 @@ class A:
         cls.val = 1
         return super().__new__(cls)
     def __init__(self):
-        self.val = "string"  # E: `Literal['string']` is not assignable to attribute `val` with type `int`
+        self.val = "string"
 def f(a: A):
-    assert_type(a.val, int)
-    assert_type(A.val, int)
+    assert_type(a.val, int | str)
+    assert_type(A.val, int | str)
 
 class B:
     val: int | str = 0

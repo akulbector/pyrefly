@@ -6493,6 +6493,8 @@ impl Scopes {
                                 value: Box::new(ExprOrBinding::Expr(*e)),
                                 annotation: static_info.annotation(),
                                 alias_of,
+                                method_values: Vec::new(),
+                                other_method_values_start: 0,
                             }
                         }
                         FlowStyle::ClassField {
@@ -6630,6 +6632,22 @@ impl Scopes {
                     // Methods initialize a bare class-body annotation without changing its definition.
                     *initialized_in_method |= has_value;
                     existing_initialized.or(initialized);
+                } else if let Some((
+                    ClassFieldDefinition::AssignedInBody {
+                        annotation: None,
+                        method_values,
+                        other_method_values_start,
+                        ..
+                    },
+                    _,
+                    _,
+                )) = field_definitions.get_mut(name.key())
+                    && annotation.is_none()
+                {
+                    method_values.extend(values);
+                    if method.recognized_attribute_defining_method {
+                        *other_method_values_start = method_values.len() as u32;
+                    }
                 } else if !field_definitions.contains_key_hashed(name.as_ref()) {
                     field_definitions.insert_hashed(
                         name,
