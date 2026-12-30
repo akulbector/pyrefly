@@ -26,7 +26,6 @@ use pyrefly_config::error_kind::Severity;
 use pyrefly_config::finder::ConfigError;
 use pyrefly_config::finder::ConfigFinder;
 use pyrefly_config::finder::LookupCallback;
-use pyrefly_config::resolve_unconfigured::UnconfiguredOverride;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_name::ModuleNameWithKind;
 use pyrefly_python::module_path::ModulePath;
@@ -176,13 +175,16 @@ fn get_project_config_for_dir(
             // mode) produce divergent configs in unconfigured repos — the
             // file-mode upsell would never fire for project-mode checks, and
             // a nearby mypy.ini / pyrightconfig.json would be migrated for
-            // file mode but ignored here.
+            // file mode but ignored here. An explicit `--preset` replaces the
+            // fallback, as in file mode: the fallback sets every severity and
+            // inference setting explicitly, so applying the preset on top of
+            // it later would change nothing.
             let mut synthesized =
                 ConfigFile::init_at_root(current_dir, &ProjectLayout::new(current_dir), false);
             apply_unconfigured_resolver_if_applicable(
                 &mut synthesized,
                 Some(current_dir),
-                UnconfiguredOverride::Auto,
+                args.preset().into(),
             );
             // Keep configuration warnings, such as interpreter-discovery failures, user-facing.
             args.override_config_at(synthesized, Some(current_dir))
