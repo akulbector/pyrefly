@@ -120,6 +120,7 @@ special_exports! {
     ClassVar => ("typing" | "typing_extensions", "ClassVar"),
     TypingMapping => ("typing" | "typing_extensions", "Mapping"),
     TypeForm => ("typing" | "typing_extensions", "TypeForm"),
+    TypeOf => ("pyrefly_extensions", "typeof"),
     TypeShapeDslFunction => ("shape_extensions", "shape_transform" | "type_shape_dsl_function"),
     MapIntTuples => ("shape_extensions", "MapIntTuples"),
     NamedInts => ("shape_extensions", "NamedInts"),

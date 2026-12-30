@@ -626,6 +626,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 errors,
                 |arg| self.heap.mk_typeform(arg),
             ),
+            SpecialForm::TypeOf if let [argument] = arguments => {
+                if !is_chained_attribute_access(argument) {
+                    return self.error(
+                        errors,
+                        argument.range(),
+                        ErrorKind::InvalidAnnotation,
+                        "Expected a name or a dotted name of a module or class attribute in `typeof`"
+                            .to_owned(),
+                    );
+                }
+                self.heap.mk_type_of(self.expr_infer(argument, errors))
+            }
+            SpecialForm::TypeOf => self.error(
+                errors,
+                range,
+                ErrorKind::BadSpecialization,
+                format!("Expected 1 argument for `typeof`, got {}", arguments.len()),
+            ),
             SpecialForm::Annotated if arguments.len() > 1 => {
                 let (mut inner, mut inner_metadata) =
                     self.expr_untype_annotated_arg(&arguments[0], type_argument_context, errors);

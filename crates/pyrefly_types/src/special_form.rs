@@ -53,6 +53,9 @@ pub enum SpecialForm {
     TypeGuard,
     TypeIs,
     TypedDict,
+    /// `pyrefly_extensions.typeof`, the type of a value.
+    #[display("typeof")]
+    TypeOf,
     Union,
     Unpack,
 }

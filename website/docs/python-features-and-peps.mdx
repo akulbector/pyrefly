@@ -34,3 +34,31 @@ description: Typing features and associated PEPs available in each Python versio
 | [PEP 695](https://peps.python.org/pep-0695/) -- **Class‑level generics syntax** | `class Box[T]: ...` | **3.12** |
 | [PEP 698](https://peps.python.org/pep-0698/) -- `@override` decorator | flag intentional overrides | **3.13** |
 | [PEP 649](https://peps.python.org/pep-0649/) -- *New* deferred‑eval algorithm (replaces PEP 563) | becomes the default | **3.14** |
+
+<Since version="1.6.0">
+
+## Pyrefly extensions
+
+Pyrefly bundles a stub-only module, `pyrefly_extensions`, with typing features that other type checkers do not support. The module does not exist at run time, so import it under `TYPE_CHECKING` and postpone the evaluation of annotations that use it, for example with `from __future__ import annotations`.
+
+### `typeof`
+
+`typeof[x]` is the type that Pyrefly infers for `x` where the annotation appears. If `x` has an annotation, `typeof[x]` is its declared type. `x` must be a name, or a dotted name of a module or class attribute such as `mod.X` or `Cls.attr`.
+
+```python
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pyrefly_extensions import typeof
+
+DEFAULTS = {"debug": False, "level": 3}
+
+def load(cfg: typeof[DEFAULTS]) -> None:  # `cfg` is `dict[str, bool | int]`
+    ...
+
+point = (1, "b")
+other: typeof[point] = (1, "c")  # error: `tuple[Literal[1], Literal['c']]` is not assignable to `tuple[Literal[1], Literal['b']]`
+```
+
+</Since>

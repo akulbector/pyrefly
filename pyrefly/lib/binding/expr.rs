@@ -1308,6 +1308,21 @@ impl<'a> BindingsBuilder<'a> {
                 self.ensure_expr(x, &mut usage.as_static_value());
             }
             Expr::Subscript(ExprSubscript { value, slice, .. })
+                if self.as_special_export(value) == Some(SpecialExport::TypeOf) =>
+            {
+                // The argument of `typeof` is a value, so a name in it reads the value bound
+                // where the annotation is evaluated. It is still bound as part of the type
+                // expression, so a name that is not yet defined there is reported, and a string
+                // is a forward reference.
+                self.ensure_type_impl(&mut *value, in_shape_string, usage, allow_proxy_method);
+                self.ensure_type_impl(
+                    &mut *slice,
+                    in_shape_string,
+                    &mut usage.as_static_value(),
+                    false,
+                );
+            }
+            Expr::Subscript(ExprSubscript { value, slice, .. })
                 if self.as_special_export(value) == Some(SpecialExport::ProxyMethod) =>
             {
                 self.ensure_type_impl(&mut *value, in_shape_string, usage, true);
