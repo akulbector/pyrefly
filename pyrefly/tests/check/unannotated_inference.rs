@@ -139,6 +139,25 @@ cut("abc", "b")
 "#,
 );
 
+// A function that calls itself directly with the argument types of the outer call has the
+// return type that repeated inference of its body settles on. A call with other argument types
+// keeps the type inferred without argument types.
+testcase!(
+    bug = "A direct recursive call with the same argument types should not stop the inference",
+    test_call_site_return_type_direct_recursion,
+    r#"
+from typing import Any, Literal, assert_type
+def fact(n):
+    return 1 if n <= 1 else n * fact(n - 1)
+assert_type(fact(3), Literal[1] | Any)
+def wrap(x):
+    if not x:
+        return x
+    return wrap([x])
+assert_type(wrap(1), Any)
+"#,
+);
+
 // A parameter whose attributes or items the body assigns is not inferred from the argument,
 // because the argument's type does not describe the object after the call.
 testcase!(
