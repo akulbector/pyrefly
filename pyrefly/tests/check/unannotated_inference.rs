@@ -138,3 +138,31 @@ assert_type(cut, Any)
 cut("abc", "b")
 "#,
 );
+
+// A parameter whose attributes or items the body assigns is not inferred from the argument,
+// because the argument's type does not describe the object after the call.
+testcase!(
+    test_call_site_return_type_mutated_parameter,
+    r#"
+from typing import Any, assert_type
+def add_init(cls):
+    def __init__(self, a=1):
+        self.a = a
+    cls.__init__ = __init__
+    return cls
+class C:
+    pass
+C2 = add_init(C)
+assert_type(C2(a=2).a, Any)
+
+def set_x(obj, n):
+    obj.x = n
+    return obj, n
+assert_type(set_x(C(), 1), tuple[Any, int])
+
+def fill(d, v):
+    d["k"] = v
+    return d
+assert_type(fill({"a": "b"}, 1), Any)
+"#,
+);
