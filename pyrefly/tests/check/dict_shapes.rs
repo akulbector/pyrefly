@@ -266,31 +266,30 @@ def f(rows: list[tuple[str, int]]):
 // A dict literal written into a container of dict literals may name keys that the earlier
 // literals do not name, with values of any type, as when such a key is written directly.
 testcase!(
-    bug = "A later literal's new keys are checked against the earlier literal's value types",
     test_later_literal_with_other_keys,
     r#"
 def f(n: int):
     by_name = {}
     by_name["a"] = {"x": n}
-    by_name["b"] = {"y": "s"}  # E: `Literal['s']` is not assignable to dict value type `int`
+    by_name["b"] = {"y": "s"}
     by_name["c"] = {"x": "s"}  # E: `Literal['s']` is not assignable to dict value type `int`
     rows = []
     rows.append({"id": n})
-    rows.append({"name": "a"})  # E: `Literal['a']` is not assignable to dict value type `int`
+    rows.append({"name": "a"})
 "#,
 );
 
 // `update()` with a dict literal writes each of its keys, so a key that the dict's literal
 // does not name accepts any value.
 testcase!(
-    bug = "update() checks new keys against the value types of the dict's literal",
     test_update_with_new_keys,
     r#"
 def f(post: bool, n: int):
     params = {"prefix": "p", "count": n}
     if post:
-        params.update({"data": {"a": "1"}})  # E: No matching overload found for function `typing.MutableMapping.update`
+        params.update({"data": {"a": "1"}})
+        params.update(extra=[n])
     params.update({"count": "s"})
-    params.update({"count": [n]})  # E: No matching overload found for function `typing.MutableMapping.update`
+    params.update({"count": [n]})  # E: `list[int]` is not assignable to dict key `count` with type `int | str`
 "#,
 );

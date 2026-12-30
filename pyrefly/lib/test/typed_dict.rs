@@ -3421,19 +3421,20 @@ def homogeneous(k: str) -> None:
 );
 
 // A dict literal assigned into an anonymous TypedDict is checked against it field by field,
-// whether or not the key already exists. The hint is anonymous, so it is inferred rather than
-// declared: its own check errors are not reported, but errors about the literal's values are.
+// whether or not the key already exists. A key of the literal that the hint does not name accepts
+// any value. The hint is anonymous, so it is inferred rather than declared: its own check errors
+// are not reported, but errors about the literal's values are.
 testcase!(
     test_anonymous_typed_dict_hint_checks_dict_literal_values,
     r#"
-# A key that the literal does not name accepts any value.
 def new_key() -> None:
     d = {"a": {"x": 1}}
     d["b"] = {"y": "s"}
 
 def existing_key() -> None:
     d = {"a": {"x": 1}}
-    d["a"] = {"y": "s"}  # E: `Literal['s']` is not assignable to dict value type `int`
+    d["a"] = {"y": "s"}
+    d["a"] = {"x": "s"}  # E: `Literal['s']` is not assignable to dict value type `int`
 
 def matching_value() -> None:
     d = {"a": {"x": 1}}

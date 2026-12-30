@@ -1893,6 +1893,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             )
         }) {
             ty
+        } else if let Some(ty) =
+            self.anonymous_typed_dict_update(&callee.expr.func, &callee.expr.arguments, errors)
+        {
+            ty
         } else if let Some((obj_ty, key_expr, key)) =
             self.is_dict_get_with_literal(&callee.expr.func, &callee.expr.arguments, errors)
         {
@@ -2577,6 +2581,27 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         (TypedDictHint::Declared(ct), false)
                     }
                     Type::PartialTypedDict(ct) => (TypedDictHint::Declared(ct), true),
+                    // A literal that names a key the inferred hint does not name keeps its own
+                    // keys and types. It still fits the hint, because a key that an anonymous
+                    // TypedDict does not name accepts any value.
+                    Type::AnonymousTypedDict(inner)
+                        if flattened_items.iter().any(|item| {
+                            item.key
+                                .as_ref()
+                                .and_then(|key| key.as_string_literal_expr())
+                                .is_some_and(|key| {
+                                    inner.field(&Name::new(key.value.to_str())).is_none()
+                                })
+                        }) =>
+                    {
+                        return self.dict_items_infer(
+                            range,
+                            flattened_items,
+                            None,
+                            errors,
+                            iteration_element,
+                        );
+                    }
                     Type::AnonymousTypedDict(inner) => (TypedDictHint::Anonymous(inner), false),
                     _ => continue,
                 };
@@ -3070,6 +3095,59 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .at_facet(&FacetKind::Key(key.to_string()), || result.clone())
                 .into_ty(),
         )
+    }
+
+    /// `.update()` on an anonymous TypedDict with a dict literal whose keys are string literals,
+    /// or with keyword arguments only. Each key is checked as a write `d["key"] = value` is: a
+    /// key that the dict's literal names takes a value of any of its field types, and any other
+    /// key takes a value of any type.
+    fn anonymous_typed_dict_update(
+        &self,
+        func: &Expr,
+        args: &Arguments,
+        errors: &ErrorCollector,
+    ) -> Option<Type> {
+        let Expr::Attribute(attr_expr) = func else {
+            return None;
+        };
+        if attr_expr.attr.id.as_str() != "update" {
+            return None;
+        }
+        let items: Vec<(Name, &Expr)> = match (&*args.args, &*args.keywords) {
+            ([Expr::Dict(dict)], []) => dict
+                .items
+                .iter()
+                .map(|item| {
+                    let key = item.key.as_ref()?.as_string_literal_expr()?;
+                    Some((Name::new(key.value.to_str()), &item.value))
+                })
+                .collect::<Option<_>>()?,
+            ([], keywords) => keywords
+                .iter()
+                .map(|keyword| Some((keyword.arg.as_ref()?.id.clone(), &keyword.value)))
+                .collect::<Option<_>>()?,
+            _ => return None,
+        };
+        let obj_ty = self.expr_infer_impl(&attr_expr.value, None, errors, None);
+        let Type::AnonymousTypedDict(typed_dict) = obj_ty.ty() else {
+            return None;
+        };
+        let value_ty = typed_dict.compute_value_type(self.heap, self);
+        for (name, value) in items {
+            let field_ty = if typed_dict.field(&name).is_some() {
+                value_ty.clone()
+            } else {
+                self.heap.mk_any_implicit()
+            };
+            self.expr_check(
+                value,
+                Some((&field_ty, &|| {
+                    TypeCheckContext::of_kind(TypeCheckKind::TypedDictKey(Some(name.clone()), true))
+                })),
+                errors,
+            );
+        }
+        Some(self.heap.mk_none())
     }
 
     // Is this type a `TypedDict` or subtype of `dict`, but not `Any`? A type variable is dict-like

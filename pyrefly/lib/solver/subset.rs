@@ -3311,14 +3311,18 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 self.is_subset_partial_typed_dict(got, want)
             }
             (Type::AnonymousTypedDict(got), Type::AnonymousTypedDict(want)) => {
-                // Every key of an anonymous TypedDict is optional, and any key may be written
-                // with any of its field types, as for `dict[str, V]`. So `got` fits `want` when
-                // each of its field types fits the union of `want`'s field types. Comparing a
+                // Every key of an anonymous TypedDict is optional. A key that it names may be
+                // written with any of its field types, as for `dict[str, V]`, and a key that it
+                // does not name with a value of any type. So `got` fits `want` when each of its
+                // fields that `want` names fits the union of `want`'s field types. Comparing a
                 // field with the field of the same name would reject a dict that `dict[str, V]`
                 // accepts.
-                self.is_subset_eq(
-                    &got.compute_value_type(&self.solver.heap, &self.type_order),
-                    &want.compute_value_type(&self.solver.heap, &self.type_order),
+                let want_value = want.compute_value_type(&self.solver.heap, &self.type_order);
+                all(
+                    got.fields
+                        .iter()
+                        .filter(|(name, _)| want.field(name).is_some()),
+                    |(_, field)| self.is_subset_eq(&field.ty, &want_value),
                 )
             }
             // A dict literal's value type comes from its values, not from a declaration, so a
