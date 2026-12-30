@@ -94,17 +94,10 @@ assert_type(Box().get("a"), list[str])
 testcase!(
     test_call_site_return_type_limits,
     r#"
-from typing import Any, Literal, assert_type
+from typing import Any, assert_type
 def bad(x):
     return x.missing
 assert_type(bad(1), Any)
-
-def fact(n):
-    if n <= 1:
-        return 1
-    return n * fact(n - 1)
-# A function that calls itself keeps the type inferred without argument types.
-assert_type(fact(3), Literal[1] | Any)
 
 def deco(f):
     return f
@@ -143,13 +136,12 @@ cut("abc", "b")
 // return type that repeated inference of its body settles on. A call with other argument types
 // keeps the type inferred without argument types.
 testcase!(
-    bug = "A direct recursive call with the same argument types should not stop the inference",
     test_call_site_return_type_direct_recursion,
     r#"
-from typing import Any, Literal, assert_type
+from typing import Any, assert_type
 def fact(n):
     return 1 if n <= 1 else n * fact(n - 1)
-assert_type(fact(3), Literal[1] | Any)
+assert_type(fact(3), int)
 def wrap(x):
     if not x:
         return x
