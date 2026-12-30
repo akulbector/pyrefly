@@ -2375,12 +2375,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         matches!(value, ExprOrBinding::Expr(Expr::NoneLiteral(_)))
                     });
                 for (value, from_other_method) in others.into_iter().chain(bare_nones) {
-                    if !union_types.is_empty()
+                    if union_types.iter().any(|ty: &Type| !ty.is_none())
                         && matches!(value, ExprOrBinding::Expr(Expr::NoneLiteral(_)))
                     {
                         // A bare `None` alone is inferred as `None` plus an unknown type. Here
-                        // another assignment gives the other type, so `None` adds only `None`,
-                        // or nothing when an annotation or an inherited type is the type.
+                        // another assignment gives a type other than `None`, so `None` adds only
+                        // `None`, or nothing when an annotation or an inherited type is the type.
                         if matches!(overall_is_inherited, IsInherited::No)
                             && overall_annotation
                                 .as_ref()
