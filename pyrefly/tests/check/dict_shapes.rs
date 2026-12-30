@@ -316,3 +316,39 @@ def f():
     assert_type(d.setdefault("y", "s"), Any | str)
 "#,
 );
+
+// A read of a key that no dict literal assigned to a local name names, and that the function
+// never writes or tests with `in`, is a mistake when the dict never leaves the function's view.
+// Any other use of the dict, such as a call that receives it or a method that can add keys,
+// means that the key may exist.
+testcase!(
+    bug = "A key that nothing could have added should be reported",
+    test_key_that_nothing_adds,
+    r#"
+from typing import Any
+def fill(d: dict[str, Any]) -> None: ...
+def f(other: dict[str, int]) -> None:
+    cfg = {"host": "localhost", "port": 8080}
+    print(cfg["prot"])
+    print(cfg.get("host"))
+    try:
+        print(cfg["user"])
+    except KeyError:
+        pass
+    seen = {"a": 1}
+    seen["b"] = 2
+    if "c" in seen:
+        print(seen["c"])
+    print(seen["b"])
+    opened = {"a": 1}
+    opened.update(other)
+    print(opened["z"])
+    passed = {"a": 1}
+    fill(passed)
+    print(passed["z"])
+    captured = {"a": 1}
+    def inner() -> None:
+        print(captured["x"])
+    print(captured["z"])
+"#,
+);
