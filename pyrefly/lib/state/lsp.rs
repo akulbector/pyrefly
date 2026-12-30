@@ -369,7 +369,8 @@ pub(crate) enum DisplayTypeErrors {
 ///
 /// `Auto` (the default) lets the server auto-detect a nearby
 /// mypy/pyright config and migrate it; otherwise it falls back to the
-/// `Basic` preset. The other variants force a specific preset and skip
+/// `Basic` preset's error severities with the `Default` preset's type
+/// inference. The other variants force a specific preset and skip
 /// auto-detection.
 #[derive(Clone, Copy, Debug, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

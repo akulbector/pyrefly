@@ -303,7 +303,7 @@ pub(crate) fn derive_v2_response(
             }
             Some(SynthesizedPresetReason::NoNearbyConfig) => (
                 Some("Basic".to_owned()),
-                "Pyrefly is running with the `basic` preset because no `pyrefly.toml` was found.\n\nRun `pyrefly init` to continue setting up Pyrefly."
+                "No `pyrefly.toml` was found, so Pyrefly reports the errors of the `basic` preset and infers types as the `default` preset does.\n\nRun `pyrefly init` to continue setting up Pyrefly."
                     .to_owned(),
             ),
             // No synthesized preset means the project resolved a real config

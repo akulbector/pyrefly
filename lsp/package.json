@@ -199,7 +199,7 @@
                 },
                 "python.pyrefly.typeCheckingMode": {
                     "type": "string",
-                    "markdownDescription": "[Preset](https://pyrefly.org/en/docs/configuration/#preset) to use for files not covered by a `pyrefly.toml`. The default `auto` migrates a nearby mypy/pyright config when present, otherwise uses `basic`.",
+                    "markdownDescription": "[Preset](https://pyrefly.org/en/docs/configuration/#preset) to use for files not covered by a `pyrefly.toml`. The default `auto` migrates a nearby mypy/pyright config when present, otherwise reports the errors of `basic` and infers types as `default` does.",
                     "default": "auto",
                     "enum": [
                         "auto",
