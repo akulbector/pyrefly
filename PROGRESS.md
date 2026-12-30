@@ -22,8 +22,9 @@ upstream commit `9a18e5519` plus the commits listed here. Every feature has its 
 
 Item 1 is [inference-probes/](inference-probes/README.md): 68 probes scored for the fork, upstream,
 pyright and TypeScript. The fork passes 55, upstream 33, pyright 38, and TypeScript 33 of the 60 it
-has counterparts for ([results](inference-probes/RESULTS.md)). The evaluations below used 13 small
-probes instead.
+has counterparts for ([results](inference-probes/RESULTS.md)). The probes were written after the
+features, by the same process that built them, so they cover what the fork does well more than what
+pyright or TypeScript do well. The real-project evaluations below are the better test.
 
 ## Evaluation on real projects
 
