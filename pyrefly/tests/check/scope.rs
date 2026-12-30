@@ -1301,7 +1301,7 @@ def f() -> None:
 );
 
 // A read in an `except` clause comes before a read in the `else` clause in the source, and is
-// the first use of the list.
+// the first use of the list. The later `append` in the `else` clause adds to the type.
 testcase!(
     test_first_use_in_try_handler_before_else,
     r#"
@@ -1314,8 +1314,8 @@ def f() -> None:
     except ValueError:
         x.append(1)
     else:
-        x.append("a")  # E: Argument `Literal['a']` is not assignable to parameter `object` with type `int`
-    assert_type(x, list[int])
+        x.append("a")
+    assert_type(x, list[int | str])
 "#,
 );
 
@@ -2384,7 +2384,8 @@ def test():
     x = []
     def nested():
         x.append(1)
-    x.append("")  # E: Argument `Literal['']` is not assignable to parameter `object` with type `int` in function `list.append`
+    x.append("")
+    assert_type(x, list[int | str])
 
 def test2():
     x = []
