@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use crate::test::util::TestEnv;
 use crate::testcase;
 
 testcase!(
@@ -205,5 +206,55 @@ class Annotated:
     count: int = 0
     def set(self):
         self.count = "a"  # E: `Literal['a']` is not assignable to attribute `count` with type `int`
+"#,
+);
+
+// An unannotated method whose return union exceeds MAX_INFERRED_RETURN_UNION_WIDTH (3) widens to
+// `Any` consistently both inside its defining module and when imported from another module.
+fn cross_module_return_width_env() -> TestEnv {
+    let mut env = TestEnv::one(
+        "base",
+        r#"
+from typing import Any
+def decode(u):
+    return u.decode("utf-8")
+class Base:
+    def download(self, flag: bool, u: bytes | Any):
+        if flag:
+            return False
+        return decode(u)
+    def download_narrow(self, flag: bool):
+        if flag:
+            return False
+        return "ok"
+"#,
+    );
+    env.add(
+        "sub",
+        r#"
+from typing import Any, Literal, assert_type
+from base import Base
+class Sub(Base):
+    def extract_wide(self, flag: bool, u: bytes | Any, cond: bool):
+        if cond:
+            return self.download(flag, u)
+    def extract_narrow(self, flag: bool, cond: bool):
+        if cond:
+            return self.download_narrow(flag)
+assert_type(Sub().extract_wide(True, b"x", True), Any)
+assert_type(Sub().extract_narrow(True, True), Literal[False, "ok"] | None)
+"#,
+    );
+    env
+}
+
+testcase!(
+    test_cross_module_inferred_return_consistency,
+    cross_module_return_width_env(),
+    r#"
+from typing import Any, Literal, assert_type
+from sub import Sub
+assert_type(Sub().extract_wide(True, b"x", True), Any)
+assert_type(Sub().extract_narrow(True, True), Literal[False, "ok"] | None)
 "#,
 );
