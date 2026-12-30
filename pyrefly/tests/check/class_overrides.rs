@@ -2366,6 +2366,67 @@ class B(A):
     "#,
 );
 
+testcase!(
+    bug = "An inferred literal return should allow an override that returns its class",
+    test_inferred_literal_return_allows_wider_override,
+    r#"
+from typing import Literal, assert_type
+
+def decide(x: int) -> bool:
+    return x > 0
+
+class A:
+    def f(self, x: int):
+        return False
+    def g(self):
+        return 1
+    async def h(self):
+        return "a"
+    @property
+    def p(self):
+        return 0
+    def q(self):
+        return 1
+
+# Call sites still see the literal.
+assert_type(A().f(0), Literal[False])
+assert_type(A().g(), Literal[1])
+
+class B(A):
+    def f(self, x: int):  # E: overrides parent class `A` in an inconsistent manner
+        return decide(x)
+    def g(self) -> int:  # E: overrides parent class `A` in an inconsistent manner
+        return 2
+    async def h(self) -> str:  # E: overrides parent class `A` in an inconsistent manner
+        return "b"
+    @property
+    def p(self) -> int:  # E: overrides parent class `A` in an inconsistent manner
+        return 1
+    def q(self) -> str:  # E: overrides parent class `A` in an inconsistent manner
+        return "x"
+    "#,
+);
+
+// An annotated literal return type is the user's choice, so an override that returns the
+// literal's class is still inconsistent.
+testcase!(
+    test_annotated_literal_return_checked_for_override,
+    r#"
+from typing import Literal
+
+def decide(x: int) -> bool:
+    return x > 0
+
+class A:
+    def f(self, x: int) -> Literal[False]:
+        return False
+
+class B(A):
+    def f(self, x: int):  # E: overrides parent class `A` in an inconsistent manner
+        return decide(x)
+    "#,
+);
+
 // The next block tests override consistency for placeholder bodies (i.e. function
 // bodies that consist of nothing but `raise NotImplementedError(...)`) in three
 // decorated forms (`@property`, `async def`, `@cached_property`) plus negative
