@@ -61,4 +61,14 @@ point = (1, "b")
 other: typeof[point] = (1, "c")  # error: `tuple[Literal[1], Literal['c']]` is not assignable to `tuple[Literal[1], Literal['b']]`
 ```
 
+### `Const`
+
+A type parameter bounded by `Const` keeps the literal types of the arguments it is solved from. `Const[B]` also keeps the bound `B`.
+
+```python
+def ident[T: Const](x: T) -> T: ...
+
+ident((1, "b"))  # `tuple[Literal[1], Literal['b']]` rather than `tuple[int, str]`
+```
+
 </Since>

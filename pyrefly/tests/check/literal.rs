@@ -819,6 +819,25 @@ legacy_str(1)  # E: `Literal[1]` is not assignable to upper bound `str` of type 
 "#,
 );
 
+// The bundled `pyrefly_extensions` module provides `Const`.
+testcase!(
+    test_const_from_bundled_module,
+    r#"
+from typing import Literal, assert_type
+from pyrefly_extensions import Const
+
+def ident[T: Const](x: T) -> T:
+    return x
+
+def ints[T: Const[int]](x: T) -> T:
+    return x
+
+assert_type(ident((1, "b")), tuple[Literal[1], Literal["b"]])
+assert_type(ints(3), Literal[3])
+ints("x")  # E: `Literal['x']` is not assignable to upper bound `int` of type variable `T`
+"#,
+);
+
 // Without `Const`, literals are promoted when a type variable is solved.
 testcase!(
     test_type_param_without_const_promotes_literals,
