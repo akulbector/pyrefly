@@ -446,6 +446,54 @@ def outer() -> None:
     }
 }
 
+/// Hints whose type has no annotation syntax stay visible but insert nothing. A dict literal's
+/// per-key types would be inserted as `dict[str, int | str]`, which gives every key the union, so
+/// `info["id"] + 1` would become an error. `HasAttr["foo"]` names nothing the module can import.
+#[test]
+fn test_unspellable_types_hint_not_insertable() {
+    let code = r#"
+def make(n: int, name: str):
+    return {"id": n, "name": name}
+
+info = make(1, "a")
+rows = [info]
+total = info["id"] + 1
+
+def has(o: object):
+    if hasattr(o, "foo"):
+        h = o
+        return h
+"#;
+    let (handles, state) =
+        mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Exports);
+    let hints = state
+        .transaction()
+        .inlay_hints(&handles["main"], Default::default(), Default::default())
+        .unwrap();
+    let hints: Vec<(String, Option<String>)> = hints
+        .into_iter()
+        .map(|hint| {
+            let label = hint
+                .label_parts
+                .iter()
+                .map(|(text, _)| text.as_str())
+                .collect();
+            (label, hint.edits.map(|edits| edits.annotation))
+        })
+        .collect();
+    assert_eq!(
+        hints,
+        [
+            (" -> dict[str, int | str]".to_owned(), None),
+            (": dict[str, int | str]".to_owned(), None),
+            (": list[dict[str, int | str]]".to_owned(), None),
+            (": int".to_owned(), Some(": int".to_owned())),
+            (": HasAttr[\"foo\"]".to_owned(), None),
+            (" -> HasAttr[\"foo\"] | None".to_owned(), None),
+        ]
+    );
+}
+
 #[test]
 fn test_constructor_inlay_hint() {
     let code = r#"
