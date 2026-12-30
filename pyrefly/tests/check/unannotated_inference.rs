@@ -94,7 +94,7 @@ assert_type(Box().get("a"), list[str])
 testcase!(
     test_call_site_return_type_limits,
     r#"
-from typing import Any, assert_type
+from typing import Any, Literal, assert_type
 def bad(x):
     return x.missing
 assert_type(bad(1), Any)
@@ -102,9 +102,9 @@ assert_type(bad(1), Any)
 def fact(n):
     if n <= 1:
         return 1
-    # The recursive call keeps the type inferred without argument types.
     return n * fact(n - 1)
-assert_type(fact(3), int | Any)
+# A function that calls itself keeps the type inferred without argument types.
+assert_type(fact(3), Literal[1] | Any)
 
 def deco(f):
     return f

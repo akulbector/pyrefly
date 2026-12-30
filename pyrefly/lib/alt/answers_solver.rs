@@ -2104,9 +2104,9 @@ struct CallSiteFrame {
     params: SmallMap<Idx<Key>, Type>,
     /// The answers solved in this frame. `None` marks an answer that is being solved.
     answers: FxHashMap<Idx<Key>, Option<Arc<TypeInfo>>>,
-    /// Whether a key of the frame depended on itself, as a loop does. Only the shared solve
-    /// handles cycles, so the inference then gives up.
-    cyclic: bool,
+    /// Whether the inference gives up, because a key of the frame depended on itself, as a loop
+    /// does, or because the body called the function again. Only the shared solve handles cycles.
+    gave_up: bool,
 }
 
 /// Restores the call-site frames when a key outside them has been solved.
@@ -2958,7 +2958,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     return Some(match entry.get() {
                         Some(answer) => (**answer).clone(),
                         None => {
-                            frame.cyclic = true;
+                            frame.gave_up = true;
                             TypeInfo::of_ty(self.heap.mk_any_implicit())
                         }
                     });
@@ -2988,7 +2988,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Returns `None` if `func` is not an undecorated function of this module whose return type
     /// is inferred, if its `def` statement is too large, if the call passes no argument to an
     /// unannotated parameter, if the inference is nested too deeply or is already in progress
-    /// (a recursive call), or if the body has a cycle, as a loop does.
+    /// (a recursive call), if the body has a cycle, as a loop does, or if the body calls `func`
+    /// again, directly or through other inferred calls.
     pub(crate) fn call_site_return_type<'n>(
         &self,
         func: &FuncDefId,
@@ -3047,12 +3048,42 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return cached.clone();
         }
         {
-            let frames = self.thread_state.call_site_frames.borrow();
-            let in_progress = frames
+            let mut frames = self.thread_state.call_site_frames.borrow_mut();
+            let is_func =
+                |frame: &CallSiteFrame| frame.module == module && frame.def_range == def.range;
+            // If the body being inferred calls `func` again, directly or through other inferred
+            // calls, every inference from the frame of `func` upward gives up. The recursive call
+            // could only have the shared return type of `func`, which is not final while the
+            // shared solve of the body makes this inference. When the body nests that type, for
+            // example in a closure it returns as django's `Library.filter` does, the shared type
+            // then grows with every fixpoint iteration. The result would contain the shared type
+            // anyway, so giving up loses little: `n * fact(n - 1)` gives `fact(3)` the type
+            // `Literal[1] | Unknown` instead of `int | Unknown`.
+            //
+            // Typing the recursive call as `Unknown` kept more inference but still did not
+            // converge on django's pattern. Rejecting only results that contain a closure defined
+            // in `func` would also drop precise types returned next to a closure.
+            //
+            // Only the frames after the last suspension are checked. Their keys are solved afresh
+            // in each inference, so the outcome does not depend on the order in which shared
+            // answers are solved. A call to `func` from a shared answer solved during a suspension
+            // keeps its shared type.
+            let unsuspended = frames
                 .iter()
-                .flatten()
-                .any(|frame| frame.module == module && frame.def_range == def.range);
-            if in_progress || frames.iter().flatten().count() >= CALL_SITE_INFERENCE_MAX_DEPTH {
+                .rposition(Option::is_none)
+                .map_or(0, |i| i + 1);
+            if let Some(i) = frames[unsuspended..]
+                .iter()
+                .position(|frame| frame.as_ref().is_some_and(is_func))
+            {
+                for frame in frames[unsuspended + i..].iter_mut().flatten() {
+                    frame.gave_up = true;
+                }
+                return None;
+            }
+            if frames.iter().flatten().any(is_func)
+                || frames.iter().flatten().count() >= CALL_SITE_INFERENCE_MAX_DEPTH
+            {
                 return None;
             }
         }
@@ -3064,7 +3095,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 def_range: def.range,
                 params,
                 answers: FxHashMap::default(),
-                cyclic: false,
+                gave_up: false,
             }));
         // The body's expressions are not this call's, so they record no traces for the IDE.
         let mut ty = self
@@ -3077,7 +3108,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .pop()
             .flatten()
             .expect("the call-site frame is the innermost one when its inference ends");
-        let result = (!frame.cyclic).then(|| {
+        let result = (!frame.gave_up).then(|| {
             self.solver().force_mut(&mut ty, self);
             ty
         });
