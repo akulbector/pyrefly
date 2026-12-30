@@ -807,7 +807,7 @@ def loop_boundary(a: bool, items: list[int]):
         if a:
             assert_type(x, int | None)
     if a:
-        assert_type(x, int | None)
+        assert_type(x, Literal[3])
 
 def exception_boundary(a: bool):
     x: int | None = None
@@ -815,7 +815,7 @@ def exception_boundary(a: bool):
         x = 3
     try:
         if a:
-            assert_type(x, int | None)
+            assert_type(x, Literal[3])
     except Exception:
         pass
 

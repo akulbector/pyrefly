@@ -2010,6 +2010,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
+    /// The members of `ty` if it is a union of tuples of fixed length, whose elements are the
+    /// values that unpacking it binds. Narrowing one element of a single tuple selects nothing for
+    /// the others, so a single tuple is not one.
+    pub(crate) fn tuple_union_members<'t>(&self, ty: &'t Type) -> Option<&'t [Type]> {
+        let Type::Union(union) = ty else {
+            return None;
+        };
+        union
+            .members
+            .iter()
+            .all(|member| match member {
+                Type::Tuple(Tuple::Concrete(_)) => true,
+                Type::ClassType(cls) => matches!(self.as_tuple(cls), Some(Tuple::Concrete(_))),
+                _ => false,
+            })
+            .then_some(&union.members)
+    }
+
     pub(crate) fn atomic_narrow(
         &self,
         ty: &Type,
@@ -2029,16 +2047,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             AtomicNarrowOp::UnpackedElement(narrow) => {
                 let source = self.get_idx(narrow.source);
-                let is_tuple = |member: &Type| match member {
-                    Type::Tuple(Tuple::Concrete(_)) => true,
-                    Type::ClassType(cls) => matches!(self.as_tuple(cls), Some(Tuple::Concrete(_))),
-                    _ => false,
-                };
-                // Narrowing one element of a single tuple selects nothing for the others.
-                let Type::Union(union) = source.ty() else {
-                    return ty.clone();
-                };
-                if !union.members.iter().all(is_tuple) {
+                if self.tuple_union_members(source.ty()).is_none() {
                     return ty.clone();
                 }
                 // The narrow of the other name reports its own errors.

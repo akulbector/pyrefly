@@ -3042,7 +3042,7 @@ def guard_walrus(foo: int) -> None:
         case 1 if not (x := 1):
             x = 2
         case 2:
-            assert_type(x, Literal[0, 1])
+            assert_type(x, Literal[0])
     assert_type(x, Literal[0, 1, 2])
 
 def captures_with_failed_guard(foo: int | str) -> None:
@@ -3136,7 +3136,7 @@ def exhaustive(flag: bool) -> int:
         case True if (x := 1) > 2:
             return 0
         case True:
-            assert_type(x, Literal[1] | None)
+            assert_type(x, Literal[1])
             return 1
         case False:
             assert_type(flag, Literal[False])

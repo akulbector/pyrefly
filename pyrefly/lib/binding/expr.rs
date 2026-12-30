@@ -815,6 +815,9 @@ impl<'a> BindingsBuilder<'a> {
     /// Bind the expression `x` and the expressions in it, returning what its operation does to
     /// the flow once it is evaluated.
     fn ensure_expr_and_operands(&mut self, x: &mut Expr, usage: &mut Usage) -> AfterOperation {
+        if !self.unpackings.is_empty() {
+            self.record_correlated_operands(x);
+        }
         match x {
             Expr::Attribute(attr) => {
                 self.ensure_expr(&mut attr.value, usage);

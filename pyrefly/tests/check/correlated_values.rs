@@ -170,6 +170,35 @@ def f(flag: bool, a: int, b: str):
 );
 
 testcase!(
+    test_correlated_unpacked_operands,
+    r#"
+from typing import assert_type
+def f(p: tuple[int, int] | tuple[str, str]):
+    a, b = p
+    assert_type(a + b, int | str)
+    assert_type(a < b, bool)
+"#,
+);
+
+testcase!(
+    test_correlated_nonlocal_write,
+    r#"
+from typing import Literal, assert_type
+def f(flag: bool):
+    def change():
+        nonlocal x
+        x = None
+    if flag:
+        x, y = 1, "a"
+    else:
+        x, y = None, None
+    change()
+    if x is not None:
+        assert_type(y, Literal["a"] | None)
+"#,
+);
+
+testcase!(
     test_correlated_unannotated,
     r#"
 import datetime

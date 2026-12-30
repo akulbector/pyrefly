@@ -8900,7 +8900,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             Binding::None => self.heap.mk_none(),
             Binding::Correlation(paths) => {
-                // As in a phi, a path that may not reach the merge is left out where it does not.
+                // As in a phi, a path that may not reach the merge is left out where it does not. A
+                // path on which a name is `Never`, such as after a test that cannot pass, is not
+                // one the program takes either.
                 let filtered = paths.len() > 1;
                 self.unions(
                     paths
@@ -8908,13 +8910,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         .filter(|path| {
                             !filtered || path.reach.is_none_or(|path| self.label_path_reaches(path))
                         })
-                        .map(|path| {
-                            self.heap.mk_concrete_tuple(
-                                path.values
-                                    .iter()
-                                    .map(|value| self.get_idx(*value).ty().clone())
-                                    .collect(),
-                            )
+                        .filter_map(|path| {
+                            let values = path
+                                .values
+                                .iter()
+                                .map(|value| self.get_idx(*value).ty().clone())
+                                .collect::<Vec<_>>();
+                            (!values.iter().any(Type::is_never))
+                                .then(|| self.heap.mk_concrete_tuple(values))
                         })
                         .collect(),
                 )

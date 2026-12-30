@@ -656,6 +656,8 @@ pub(crate) struct Bindings {
     subsequently_initialized: SmallSet<Idx<KeyAnnotation>>,
     /// See `Bindings::class_scope_fallback`.
     class_scope_fallbacks: SmallMap<TextRange, Idx<Key>>,
+    /// See `Bindings::correlated_operands`.
+    correlated_operands: SmallMap<TextRange, CorrelatedOperands>,
 }
 
 impl Display for Bindings {
@@ -713,8 +715,18 @@ struct DeferredBoundName {
 pub(crate) struct Unpacking {
     /// The unpacked value.
     pub(crate) source: Idx<Key>,
-    /// Each name, the key of its value, and the index of its element.
+    /// Each name, the key of its value (or, for a name that a merge's paths only narrow, of its
+    /// narrow), and the index of its element.
     pub(crate) names: Vec<(Name, Idx<Key>, i64)>,
+}
+
+/// Two names that an operation reads, whose values are the elements `left` and `right` of the value
+/// `source` of an `Unpacking` (see `Bindings::correlated_operands`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CorrelatedOperands {
+    pub(crate) source: Idx<Key>,
+    pub(crate) left: i64,
+    pub(crate) right: i64,
 }
 
 pub(crate) struct BindingsBuilder<'a> {
@@ -790,9 +802,12 @@ pub(crate) struct BindingsBuilder<'a> {
     /// names, which a condition stored in the name can no longer narrow by their attributes (see
     /// `NarrowOps::without_stale_tests`).
     pub(crate) condition_writes: SmallMap<Idx<Key>, SmallSet<Name>>,
-    /// Each unpacking that binds more than one name to an element at a known position, by the
-    /// value of each of those names (see `BindingsBuilder::unpacked_element_narrows`).
+    /// Each unpacking that binds more than one name to an element at a known position, and each
+    /// merge that correlates several names, by the key of each of those names in it (see
+    /// `BindingsBuilder::unpacked_element_narrows`).
     pub(crate) unpackings: SmallMap<Idx<Key>, Arc<Unpacking>>,
+    /// See `Bindings::correlated_operands`.
+    pub(crate) correlated_operands: SmallMap<TextRange, CorrelatedOperands>,
     /// The targets of the walruses bound so far, in the order they were bound, from which an
     /// assignment takes those its value bound.
     pub(crate) walrus_targets: Vec<Name>,
@@ -1181,6 +1196,14 @@ impl Bindings {
             .map(|(_, idx)| *idx)
     }
 
+    /// The names that the binary operation or single comparison at `range` reads as its operands,
+    /// if their values at the read are the elements of the value of one `Unpacking`: the names
+    /// that one unpacking binds, or that a merge correlates. Their values can then only be the
+    /// elements of the same member of that value.
+    pub(crate) fn correlated_operands(&self, range: TextRange) -> Option<&CorrelatedOperands> {
+        self.correlated_operands.get(&range)
+    }
+
     /// Returns `true` if the given annotation-only declaration was subsequently
     /// initialized by a non-annotated assignment (tuple unpacking, walrus, `with … as`).
     pub(crate) fn subsequently_initialized(&self, ann: Idx<KeyAnnotation>) -> bool {
@@ -1549,6 +1572,7 @@ impl Bindings {
             bool_op_initializations: None,
             condition_writes: SmallMap::new(),
             unpackings: SmallMap::new(),
+            correlated_operands: SmallMap::new(),
             walrus_targets: Vec::new(),
             promoted_reads: SmallMap::new(),
             raise_join_starts: SmallMap::new(),
@@ -1778,6 +1802,7 @@ impl Bindings {
             shape_declarations: builder.shape_declarations.finish(),
             subsequently_initialized: builder.subsequently_initialized,
             class_scope_fallbacks: builder.class_scope_fallbacks,
+            correlated_operands: builder.correlated_operands,
             forward_ref_ranges: builder.forward_ref_ranges,
             functools_wrapper_mutation,
         };
@@ -4529,32 +4554,22 @@ impl<'a> BindingsBuilder<'a> {
         if self.unpackings.is_empty() {
             return narrows;
         }
-        let value = |name: &Name| match self.scopes.binding_idx_for_name(name)?.0 {
-            FlowIdx::Key(idx) => Some(idx),
-            // The rest of the loop may assign the name.
-            FlowIdx::LoopHead(_) => None,
-        };
         for (name, (op, range)) in narrow_ops.0.iter() {
             if op.is_placeholder() {
                 continue;
             }
-            let Some(idx) = value(name) else {
+            let Some((idx, unpacking, index)) = self.unpacked_element(name) else {
                 continue;
             };
-            let Some(unpacking) = self.unpackings.get(&idx) else {
-                continue;
-            };
-            let (_, _, index) = unpacking
-                .names
-                .iter()
-                .find(|(_, value, _)| *value == idx)
-                .expect("an unpacking is recorded by the values of its names");
             let op = op.for_subject(
-                &NarrowingSubject::Name(name.clone())
-                    .with_facet(UnresolvedFacetKind::Index(*index)),
+                &NarrowingSubject::Name(name.clone()).with_facet(UnresolvedFacetKind::Index(index)),
             );
             for (other, other_idx, other_index) in &unpacking.names {
-                if *other_idx != idx && value(other) == Some(*other_idx) {
+                if *other_idx != idx
+                    && self
+                        .unpacked_element(other)
+                        .is_some_and(|(value, ..)| value == *other_idx)
+                {
                     let narrow = UnpackedElementNarrow {
                         source: unpacking.source,
                         index: *other_index,
@@ -4569,6 +4584,57 @@ impl<'a> BindingsBuilder<'a> {
             }
         }
         narrows
+    }
+
+    /// The current value of `name`, or else its current narrow, if an `Unpacking` holds it, with
+    /// that unpacking and the index of its element there. A merge whose paths only narrow a name
+    /// holds its narrow, which the merge made, and a later narrow of the name replaces it. A name
+    /// that a call can write, through `global` or `nonlocal`, may no longer hold the value the
+    /// flow has for it, so it has none.
+    fn unpacked_element(&self, name: &Name) -> Option<(Idx<Key>, &Arc<Unpacking>, i64)> {
+        if !self.scopes.has_only_own_writes(name) {
+            return None;
+        }
+        let (idx, unpacking) = [
+            self.scopes.binding_idx_for_name(name).map(|(idx, _)| idx),
+            self.scopes.current_idx_for_name(name),
+        ]
+        .into_iter()
+        .find_map(|idx| match idx? {
+            FlowIdx::Key(idx) => Some((idx, self.unpackings.get(&idx)?)),
+            // The rest of the loop may assign the name.
+            FlowIdx::LoopHead(_) => None,
+        })?;
+        let (_, _, index) = unpacking
+            .names
+            .iter()
+            .find(|(_, value, _)| *value == idx)
+            .expect("an unpacking is recorded by the values of its names");
+        Some((idx, unpacking, *index))
+    }
+
+    /// Record the operands of `x`, a binary operation or a single comparison, if they are two
+    /// names whose current values are elements of the value of one `Unpacking` (see
+    /// `Bindings::correlated_operands`).
+    pub(crate) fn record_correlated_operands(&mut self, x: &Expr) {
+        let (Expr::Name(left), Expr::Name(right)) = (match x {
+            Expr::BinOp(x) => (&*x.left, &*x.right),
+            Expr::Compare(x) if let [right] = x.comparators() => (x.first_operand(), right),
+            _ => return,
+        }) else {
+            return;
+        };
+        if let Some((_, unpacking, left)) = self.unpacked_element(&left.id)
+            && let Some((_, other, right)) = self.unpacked_element(&right.id)
+            && Arc::ptr_eq(unpacking, other)
+        {
+            let operands = CorrelatedOperands {
+                source: unpacking.source,
+                left,
+                right,
+            };
+            self.correlated_operands.insert(x.range(), operands);
+        }
     }
 
     /// Paths that merge into the same entry share its checkpoint and the links to the

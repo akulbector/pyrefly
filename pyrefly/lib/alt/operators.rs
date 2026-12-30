@@ -13,6 +13,8 @@ use pyrefly_types::class::Class;
 use pyrefly_types::dimension::Int;
 use pyrefly_types::dimension::canonicalize;
 use pyrefly_types::dimension::int_type_is_provably_nonnegative;
+use pyrefly_types::facet::FacetChain;
+use pyrefly_types::facet::FacetKind;
 use pyrefly_types::function::BodyKind;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::lit_int::LitInt;
@@ -22,6 +24,7 @@ use pyrefly_types::quantified::Quantified;
 use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::simplify::intersect;
 use pyrefly_types::tuple::Tuple;
+use pyrefly_types::type_info::TypeInfo;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::BoundMethodType;
 use pyrefly_types::types::Type;
@@ -37,6 +40,7 @@ use ruff_python_ast::UnaryOp;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
+use vec1::Vec1;
 
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
@@ -121,6 +125,10 @@ fn known_tuple_ordering(left: &[Type], right: &[Type], budget: &mut usize) -> Op
     }
     Some(left.len() == right.len())
 }
+
+/// The most pairs of values of two correlated operands that an operation is checked for. Beyond
+/// it, the operation is checked once, for their joined types.
+const MAX_CORRELATED_OPERANDS: usize = 4;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn callable_dunder_helper(
@@ -644,7 +652,51 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             );
         }
 
-        self.binop_types(x, &lhs, &rhs, errors)
+        self.on_correlated_operands(x.range, &lhs, &rhs, |lhs, rhs| {
+            self.binop_types(x, lhs, rhs, errors)
+        })
+    }
+
+    /// The join of `f` on the types of the operands of the operation at `range`. Where the operands
+    /// are names whose values an unpacking or a merge correlates (see
+    /// `Bindings::correlated_operands`), `f` is applied once to each pair of values they can hold
+    /// together, if there are at most `MAX_CORRELATED_OPERANDS` of them, rather than to their
+    /// joined types.
+    fn on_correlated_operands(
+        &self,
+        range: TextRange,
+        lhs: &Type,
+        rhs: &Type,
+        f: impl Fn(&Type, &Type) -> Type,
+    ) -> Type {
+        let Some(operands) = self.bindings().correlated_operands(range) else {
+            return f(lhs, rhs);
+        };
+        let source = self.get_idx(operands.source);
+        let Some(members) = self
+            .tuple_union_members(source.ty())
+            .filter(|members| members.len() <= MAX_CORRELATED_OPERANDS)
+        else {
+            return f(lhs, rhs);
+        };
+        let element = |member: &Type, index| {
+            self.get_facet_chain_type(
+                &TypeInfo::of_ty(member.clone()),
+                &FacetChain::new(Vec1::new(FacetKind::Index(index))),
+                range,
+            )
+        };
+        self.unions(
+            members
+                .iter()
+                .map(|member| {
+                    f(
+                        &element(member, operands.left),
+                        &element(member, operands.right),
+                    )
+                })
+                .collect(),
+        )
     }
 
     /// Check if a type is exactly `Literal[0]` (either implicit or explicit).
@@ -1070,15 +1122,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             );
 
             let right_range = comparator.range();
-            let result = self.compare_types(
-                x,
-                *op,
-                &current_left,
-                &right,
-                current_left_range,
-                right_range,
-                errors,
-            );
+            let result =
+                self.on_correlated_operands(x.range, &current_left, &right, |left, right| {
+                    self.compare_types(x, *op, left, right, current_left_range, right_range, errors)
+                });
             results.push(result);
             // For next comparison, the current right becomes the new left
             current_left = right;

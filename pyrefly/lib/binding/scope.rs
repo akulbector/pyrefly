@@ -3560,6 +3560,19 @@ impl Scopes {
                 .is_some_and(|info| !matches!(info.style, StaticStyle::MutableCapture(_)))
     }
 
+    /// Whether only this scope's own statements write `name`, so that its flow has every value
+    /// the name takes: no nested scope writes it through `global` or `nonlocal`, and this scope
+    /// does not write a name of an enclosing scope, which a call could also write.
+    pub(crate) fn has_only_own_writes(&self, name: &Name) -> bool {
+        let scope = self.current();
+        !scope.captured_writes.contains(name)
+            && scope
+                .stat
+                .0
+                .get(name)
+                .is_some_and(|info| !matches!(info.style, StaticStyle::MutableCapture(_)))
+    }
+
     /// A nested scope can delete a local through `nonlocal` without updating this scope's flow.
     pub(crate) fn is_local_without_captured_writes(&self, name: &Name) -> bool {
         let scope = self.current();
