@@ -5459,6 +5459,66 @@ def f(a: A):
     "#,
 );
 
+// A list of unknown elements from the constructor must not become a list of known elements
+// because another method stores known values in it, or subclasses that store other values get
+// false errors.
+testcase!(
+    test_other_method_list_does_not_narrow_unknown_elements,
+    r#"
+from typing import Any, assert_type
+class A:
+    def __init__(self, xs: list[Any]):
+        self.xs = xs
+    def add(self, x: int):
+        self.xs = [x]
+assert_type(A([]).xs, list[Any])
+
+class Node:
+    def __init__(self, children=None):
+        self.children = children[:] if children else []
+    def add(self, data):
+        obj = Node(self.children)
+        self.children = [obj, data]
+class Lookup:
+    is_summary = False
+class Where(Node):
+    def summary(self):
+        return any(c.is_summary for c in self.children)
+    "#,
+);
+
+testcase!(
+    test_other_method_literal_fits_constructor_literal_type,
+    r#"
+from typing import Literal, assert_type
+Mode = Literal["crop", "visible"]
+class Live:
+    def __init__(self, mode: Mode = "crop") -> None:
+        self.mode = mode
+    def stop(self) -> None:
+        self.mode = "visible"
+assert_type(Live().mode, Mode)
+    "#,
+);
+
+// `None` from an unpacked `list[None]` does not tell us the other type of a bare `None`
+// assignment, so the attribute stays `Unknown | None`. Plain `None` would make code guarded by
+// a comparison with a string unreachable.
+testcase!(
+    test_bare_none_with_only_none_values,
+    r#"
+from typing import Any, assert_type
+class A:
+    def __init__(self):
+        self.setup()
+    def setup(self):
+        self.name = None
+        names = [None, None]
+        self.name, self.other = names
+assert_type(A().name, Any | None)
+    "#,
+);
+
 testcase!(
     test_self_referential_attribute,
     r#"
