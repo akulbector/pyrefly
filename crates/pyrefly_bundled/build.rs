@@ -51,6 +51,20 @@ fn get_typeshed_overlay_input_path() -> PathBuf {
     }
 }
 
+fn get_pyrefly_stubs_input_path() -> PathBuf {
+    match env::var_os("PYREFLY_STUBS_ROOT") {
+        Some(root) => {
+            // When building with Buck, the Pyrefly stubs filegroup dir is passed in using
+            // PYREFLY_STUBS_ROOT
+            Path::new(&root).join("pyrefly_stubs")
+        }
+        None => {
+            // When building with Cargo, we could locate the stubs directly using relative dir
+            PathBuf::from("pyrefly_stubs")
+        }
+    }
+}
+
 fn get_output_path() -> Result<PathBuf, std::env::VarError> {
     // When building with Buck, output artifact directory is specified using this env var
     match env::var_os("OUT") {
@@ -162,6 +176,7 @@ fn main() -> Result<(), std::io::Error> {
     println!("cargo::rerun-if-env-changed=CARGO_FEATURE_THIRD_PARTY_STUBS");
     println!("cargo::rerun-if-changed=third_party/typeshed/stdlib/VERSIONS");
     println!("cargo::rerun-if-changed=typeshed_overlay");
+    println!("cargo::rerun-if-changed=pyrefly_stubs");
 
     let output_dir = get_output_path().unwrap();
 
@@ -171,10 +186,13 @@ fn main() -> Result<(), std::io::Error> {
 
     // Create separate archives so each runtime bundle only decodes its own files.
     let typeshed_input = get_typeshed_input_path();
+    let pyrefly_stubs_input = get_pyrefly_stubs_input_path();
     let stdlib = PathBuf::from("stdlib");
     create_archive(
         &[
             (typeshed_input.join("stdlib"), stdlib.clone()),
+            // Pyrefly's own modules, such as `pyrefly_extensions`, are top-level stdlib modules.
+            (pyrefly_stubs_input.clone(), stdlib.clone()),
             // Must match `pyrefly_bundled::TYPESHED_OVERLAY_DIR`.
             (
                 get_typeshed_overlay_input_path(),
@@ -189,10 +207,22 @@ fn main() -> Result<(), std::io::Error> {
     // Copied out of the archive rather than read back from it: recovering one member of a
     // zstd tar means decompressing the whole stream, which costs as much as extracting
     // every stub, and every Pyrefly process needs this file to resolve stdlib imports.
-    std::fs::copy(
-        typeshed_input.join("stdlib").join("VERSIONS"),
-        output_dir.join("stdlib_versions"),
-    )?;
+    //
+    // Pyrefly's own modules exist on every Python version, so each one gets a `3.0-` entry.
+    let mut versions = std::fs::read_to_string(typeshed_input.join("stdlib").join("VERSIONS"))?;
+    let mut pyrefly_modules = Vec::new();
+    for entry in std::fs::read_dir(&pyrefly_stubs_input)? {
+        let path = entry?.path();
+        if let Some(module) = path.file_stem().and_then(|stem| stem.to_str()) {
+            pyrefly_modules.push(module.to_owned());
+        }
+    }
+    // Sorted so that the output does not depend on the order the file system lists files in.
+    pyrefly_modules.sort();
+    for module in pyrefly_modules {
+        versions.push_str(&format!("{module}: 3.0-\n"));
+    }
+    std::fs::write(output_dir.join("stdlib_versions"), versions)?;
     create_archive(
         third_party
             .then(|| (typeshed_input.join("stubs"), PathBuf::from("stubs")))
