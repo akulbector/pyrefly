@@ -54,3 +54,63 @@ class Counter:
 assert_type(Counter().count, int)
 "#,
 );
+
+testcase!(
+    test_call_site_return_type,
+    r#"
+from typing import assert_type
+def i2(x):
+    return x + 1
+assert_type(i2(1), int)
+assert_type(i2(1.5), float)
+
+def first(xs, default=None):
+    for x in xs:
+        return x
+    return default
+assert_type(first([1]), int | None)
+
+def scale(a, b=2):
+    c = a * b
+    if c > 10:
+        return c
+    return a
+assert_type(scale(3), int)
+assert_type(scale(3, b=1.5), float | int)
+
+def pair(x, y: str):
+    return (x, y)
+assert_type(pair(1, "a"), tuple[int, str])
+
+class Box:
+    def get(self, x):
+        return [x]
+assert_type(Box().get("a"), list[str])
+"#,
+);
+
+// Speculative checks of the body report no errors, and recursive functions keep their usual
+// return type.
+testcase!(
+    test_call_site_return_type_limits,
+    r#"
+from typing import Any, assert_type
+def bad(x):
+    return x.missing
+assert_type(bad(1), Any)
+
+def fact(n):
+    if n <= 1:
+        return 1
+    # The recursive call keeps the type inferred without argument types.
+    return n * fact(n - 1)
+assert_type(fact(3), int | Any)
+
+def deco(f):
+    return f
+@deco
+def decorated(x):
+    return x
+assert_type(decorated(1), Any)
+"#,
+);

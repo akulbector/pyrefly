@@ -83,7 +83,9 @@ use pyrefly_util::recurser::Guard;
 use pyrefly_util::uniques::UniqueFactory;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::name::Name;
+use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
+use ruff_text_size::TextSize;
 use starlark_map::Hashed;
 use starlark_map::small_map::Entry;
 use starlark_map::small_map::SmallMap;
@@ -118,6 +120,7 @@ use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTParamVariance;
 use crate::binding::binding::KeyTypeAlias;
+use crate::binding::binding::KeyUndecoratedFunction;
 use crate::binding::binding::Keyed;
 use crate::binding::binding::LambdaParamId;
 use crate::binding::binding::ReadEntry;
@@ -2089,6 +2092,49 @@ impl Scc {
     }
 }
 
+/// A call-site return type inference: the return type of an unannotated function, solved again
+/// with the argument types of one call.
+///
+/// The keys of the `def` statement are solved for the frame alone, and every other key is solved
+/// as usual with the frame suspended. So no shared answer depends on the argument types.
+struct CallSiteFrame {
+    module: ExactModuleKey,
+    def_range: TextRange,
+    /// The argument types, keyed by the definitions of the parameters they are passed to.
+    params: SmallMap<Idx<Key>, Type>,
+    /// The answers solved in this frame. `None` marks an answer that is being solved.
+    answers: FxHashMap<Idx<Key>, Option<Arc<TypeInfo>>>,
+    /// Whether a key of the frame depended on itself, as a loop does. Only the shared solve
+    /// handles cycles, so the inference then gives up.
+    cyclic: bool,
+}
+
+/// Restores the call-site frames when a key outside them has been solved.
+pub(crate) struct CallSiteSuspension<'a> {
+    frames: Option<&'a RefCell<Vec<Option<CallSiteFrame>>>>,
+}
+
+impl Drop for CallSiteSuspension<'_> {
+    fn drop(&mut self) {
+        if let Some(frames) = self.frames {
+            let suspended = frames.borrow_mut().pop();
+            debug_assert!(
+                matches!(suspended, Some(None)),
+                "suspensions end in stack order"
+            );
+        }
+    }
+}
+
+/// The largest `def` statement, in bytes, whose return type is inferred at call sites.
+const CALL_SITE_INFERENCE_MAX_DEF_LEN: u32 = 4000;
+
+/// How many call-site inferences can be nested, as when an inferred function calls another.
+const CALL_SITE_INFERENCE_MAX_DEPTH: usize = 2;
+
+/// The key of a call-site inference: the function's return type key and the argument types.
+type CallSiteKey = (ExactModuleKey, Idx<Key>, Vec<(Idx<Key>, Type)>);
+
 struct LambdaBindingFrame {
     parameters: SmallSet<(ExactModuleKey, LambdaParamId)>,
     answers: FxHashMap<(ExactModuleKey, Idx<Key>), TypeInfo>,
@@ -2173,6 +2219,11 @@ pub(crate) struct ThreadState {
     /// Tracks whether any coinductive assumption was used during solving
     /// (e.g. recursive protocol member resolution via dynamic fallback).
     coinductive_assumptions_used: Cell<bool>,
+    /// The active call-site inferences, innermost last. A `None` entry suspends the frames below
+    /// it while a key outside them is solved.
+    call_site_frames: RefCell<Vec<Option<CallSiteFrame>>>,
+    /// The results of call-site inferences. `None` records an inference that gave up.
+    call_site_returns: RefCell<FxHashMap<CallSiteKey, Option<Type>>>,
 }
 
 impl ThreadState {
@@ -2190,6 +2241,8 @@ impl ThreadState {
             overload_self_filter_stack: RefCell::new(FxHashSet::default()),
             protocol_member_guard_stack: RefCell::new(FxHashSet::default()),
             coinductive_assumptions_used: Cell::new(false),
+            call_site_frames: RefCell::new(Vec::new()),
+            call_site_returns: RefCell::new(FxHashMap::default()),
         }
     }
 
@@ -2868,6 +2921,176 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             })
     }
 
+    /// Suspend the active call-site frame, if any, while a key outside it is solved, so that its
+    /// shared answer does not depend on a call's argument types.
+    fn suspend_call_site_frames(&self) -> CallSiteSuspension<'_> {
+        let frames = &self.thread_state.call_site_frames;
+        let active = matches!(frames.borrow().last(), Some(Some(_)));
+        if active {
+            frames.borrow_mut().push(None);
+        }
+        CallSiteSuspension {
+            frames: active.then_some(frames),
+        }
+    }
+
+    /// The answer for `idx` in the active call-site frame, if `idx` is a key of the frame's
+    /// `def` statement. A function definition inside it keeps its shared answer, because its
+    /// type does not depend on the argument types.
+    pub(crate) fn call_site_answer(&self, idx: Idx<Key>, binding: &Binding) -> Option<TypeInfo> {
+        let range;
+        {
+            let mut frames = self.thread_state.call_site_frames.borrow_mut();
+            let frame = frames.last_mut()?.as_mut()?;
+            if frame.module != self.module().key().exact() {
+                return None;
+            }
+            range = self.bindings().idx_to_key(idx).range();
+            if !frame.def_range.contains_range(range) || matches!(binding, Binding::Function { .. })
+            {
+                return None;
+            }
+            if let Some(ty) = frame.params.get(&idx) {
+                return Some(TypeInfo::of_ty(ty.clone()));
+            }
+            match frame.answers.entry(idx) {
+                HashMapEntry::Occupied(entry) => {
+                    return Some(match entry.get() {
+                        Some(answer) => (**answer).clone(),
+                        None => {
+                            frame.cyclic = true;
+                            TypeInfo::of_ty(self.heap.mk_any_implicit())
+                        }
+                    });
+                }
+                HashMapEntry::Vacant(entry) => {
+                    entry.insert(None);
+                }
+            }
+        }
+        let answer = Arc::new(self.solve_binding(binding, range, &self.error_swallower()));
+        self.thread_state
+            .call_site_frames
+            .borrow_mut()
+            .last_mut()
+            .and_then(Option::as_mut)
+            .expect("a call-site frame stays active while its keys are solved")
+            .answers
+            .insert(idx, Some(answer.dupe()));
+        Some((*answer).clone())
+    }
+
+    /// The return type of a call to `func` with the given argument types for its parameters,
+    /// found by solving the function's body again with the parameters that have no annotation
+    /// taking those types, as pyright does. Literal argument types are promoted, so `f(1)` and
+    /// `f(2)` share a result. Errors in the body are not reported.
+    ///
+    /// Returns `None` if `func` is not an undecorated function of this module whose return type
+    /// is inferred, if its `def` statement is too large, if the call passes no argument to an
+    /// unannotated parameter, if the inference is nested too deeply or is already in progress
+    /// (a recursive call), or if the body has a cycle, as a loop does.
+    pub(crate) fn call_site_return_type<'n>(
+        &self,
+        func: &FuncDefId,
+        args: impl IntoIterator<Item = (&'n Name, &'n Type)>,
+    ) -> Option<Type> {
+        let module = self.module().key().exact();
+        if func.module_key().exact() != module {
+            return None;
+        }
+        let bindings = self.bindings();
+        let name = ShortIdentifier::from_text_range(bindings.function_def_range(func.def_index())?);
+        let undecorated = bindings
+            .get(bindings.key_to_idx_hashed_opt(Hashed::new(&KeyUndecoratedFunction(name)))?);
+        let def = &undecorated.def;
+        if !undecorated.is_return_inferred
+            || !undecorated.decorators.is_empty()
+            || def.range.len() > TextSize::new(CALL_SITE_INFERENCE_MAX_DEF_LEN)
+        {
+            return None;
+        }
+        let args: SmallMap<&Name, &Type> = args.into_iter().collect();
+        let mut params = SmallMap::new();
+        for param in def.parameters.iter() {
+            // An annotated parameter keeps its type, and a variadic one is not inferred.
+            if param.annotation().is_some() || param.is_variadic() {
+                continue;
+            }
+            // A parameter that the call does not pass holds its default.
+            let ty = match (args.get(&param.name().id), param.default()) {
+                (Some(arg_ty), _) => self.solver().expand((*arg_ty).clone(), self),
+                (None, Some(default)) => self
+                    .thread_state
+                    .without_tracing(|| self.expr_infer(default, &self.error_swallower())),
+                (None, None) => continue,
+            }
+            .promote(self.stdlib);
+            // A type that a later use can still refine is not final, so it cannot be inferred
+            // from.
+            if ty.collect_all_vars().is_empty() {
+                params.insert(
+                    bindings.key_to_idx(&Key::Definition(ShortIdentifier::new(param.name()))),
+                    ty,
+                );
+            }
+        }
+        if params.is_empty() {
+            return None;
+        }
+        let return_idx = bindings.key_to_idx(&Key::ReturnType(name));
+        let cache_key = (
+            module,
+            return_idx,
+            params.iter().map(|(idx, ty)| (*idx, ty.clone())).collect(),
+        );
+        if let Some(cached) = self.thread_state.call_site_returns.borrow().get(&cache_key) {
+            return cached.clone();
+        }
+        {
+            let frames = self.thread_state.call_site_frames.borrow();
+            let in_progress = frames
+                .iter()
+                .flatten()
+                .any(|frame| frame.module == module && frame.def_range == def.range);
+            if in_progress || frames.iter().flatten().count() >= CALL_SITE_INFERENCE_MAX_DEPTH {
+                return None;
+            }
+        }
+        self.thread_state
+            .call_site_frames
+            .borrow_mut()
+            .push(Some(CallSiteFrame {
+                module,
+                def_range: def.range,
+                params,
+                answers: FxHashMap::default(),
+                cyclic: false,
+            }));
+        // The body's expressions are not this call's, so they record no traces for the IDE.
+        let mut ty = self
+            .thread_state
+            .without_tracing(|| self.get_idx(return_idx).ty().clone());
+        let frame = self
+            .thread_state
+            .call_site_frames
+            .borrow_mut()
+            .pop()
+            .flatten()
+            .expect("the call-site frame is the innermost one when its inference ends");
+        let result = (!frame.cyclic).then(|| {
+            self.solver().force_mut(&mut ty, self);
+            ty
+        });
+        // A result found while a cycle is being solved can depend on answers that are not final.
+        if !self.has_active_scc() {
+            self.thread_state
+                .call_site_returns
+                .borrow_mut()
+                .insert(cache_key, result.clone());
+        }
+        result
+    }
+
     pub(crate) fn stack(&self) -> &CalcStack {
         &self.thread_state.stack
     }
@@ -3135,6 +3358,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return (v, true);
         }
 
+        let _suspension = self.suspend_call_site_frames();
         let current = CalcId(self.answers.handle().dupe(), K::to_anyidx(idx));
 
         // Check depth limit before any calculation

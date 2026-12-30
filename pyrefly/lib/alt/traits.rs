@@ -250,12 +250,11 @@ impl<Ans: LookupAnswer> Solve<Ans> for Key {
         binding: &Binding,
     ) -> Option<TypeInfo> {
         match binding {
-            Binding::ForwardToFirstUse(fwd) => {
-                let def_idx = answers.def_idx_for_forward_to_first_use(*fwd)?;
-                answers
-                    .check_partial_answer(def_idx)
-                    .map(|answer| answer.as_ref().clone())
-            }
+            Binding::ForwardToFirstUse(fwd) => answers
+                .def_idx_for_forward_to_first_use(*fwd)
+                .and_then(|def_idx| answers.check_partial_answer(def_idx))
+                .map(|answer| answer.as_ref().clone())
+                .or_else(|| answers.call_site_answer(idx, binding)),
             Binding::LambdaParameter(id, owner) => {
                 let ty = answers.resolve_lambda_param_type(*id, *owner);
                 Some(TypeInfo::of_ty(ty))
@@ -268,14 +267,14 @@ impl<Ans: LookupAnswer> Solve<Ans> for Key {
                 Some(TypeInfo::of_ty(ty))
             }
             // A promoted read is solved as one, even of a narrowed lambda parameter.
-            Binding::PromoteForward(_) => None,
-            Binding::Narrow(..) | Binding::Phi(JoinStyle::NarrowOf(_), ..) => {
-                answers.lambda_binding_answer(idx, binding)
-            }
-            binding if binding.forward_target().is_some() => {
-                answers.lambda_binding_answer(idx, binding)
-            }
-            _ => None,
+            Binding::PromoteForward(_) => answers.call_site_answer(idx, binding),
+            Binding::Narrow(..) | Binding::Phi(JoinStyle::NarrowOf(_), ..) => answers
+                .lambda_binding_answer(idx, binding)
+                .or_else(|| answers.call_site_answer(idx, binding)),
+            binding if binding.forward_target().is_some() => answers
+                .lambda_binding_answer(idx, binding)
+                .or_else(|| answers.call_site_answer(idx, binding)),
+            _ => answers.call_site_answer(idx, binding),
         }
     }
 

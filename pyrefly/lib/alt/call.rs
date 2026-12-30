@@ -3564,6 +3564,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             };
         let (mut ty, specialization_errors, return_type_errors, argmap, _, overload_table) =
             chosen_res;
+        if ty.contains_implicit_any()
+            && !chosen_call_errors.has_hard()
+            && let Some(FunctionKind::Def(func)) = callable_name
+            && let Some(inferred) = self.call_site_return_type(
+                func,
+                argmap.arg_to_param.iter().filter_map(|(arg, param)| {
+                    Some((argmap.parameter_name(*arg)?, param.arg_ty.as_ref()?))
+                }),
+            )
+        {
+            ty = inferred;
+        }
         if let Type::ClassType(cls) = &mut ty
             && is_nn_sequential(cls)
             && !chosen_call_errors.has_hard()
