@@ -567,8 +567,12 @@ mod tests {
                 None,
             );
             assert_eq!(r.label.as_deref(), Some("Basic"));
-            assert!(r.tooltip.contains("basic"));
-            assert!(r.tooltip.contains("pyrefly init"));
+            // The fallback reports the `basic` preset's errors but infers types as the
+            // `default` preset does, so the tooltip must not say that it uses `basic` alone.
+            assert_eq!(
+                r.tooltip,
+                "No `pyrefly.toml` was found, so Pyrefly reports the errors of the `basic` preset and infers types as the `default` preset does.\n\nRun `pyrefly init` to continue setting up Pyrefly."
+            );
         }
 
         /// A real config file with errors enabled → no parenthetical, no
