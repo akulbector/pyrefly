@@ -1490,7 +1490,7 @@ class A:
     def f(self, x: TA1):
         pass
 class B(A):
-    def f(self, x: TA2):  # E: `B.f` has type `(x: TA2) -> None`, which is not assignable to `(x: TA1) -> None`, the type of `A.f`
+    def f(self, x: TA2):  # E: `B.f` has type `(x: TA2) -> None`, which is not assignable to `(x: TA1) -> Unknown`, the type of `A.f`
         pass
     "#,
 );
@@ -3795,9 +3795,9 @@ class Child(Parent):
 );
 
 // A parent method whose body is only `pass`, `...` or a docstring, and whose return type is
-// inferred, is a stub. Its inferred `None` says nothing about what overrides return.
+// inferred, is a stub. Its inferred `None` says nothing about what overrides return. An
+// annotated `None` and an explicit `return None` still do.
 testcase!(
-    bug = "An unannotated stub's inferred `None` return should not constrain overrides",
     test_stub_body_allows_override,
     r#"
 def lookup(url):
@@ -3814,11 +3814,11 @@ class Extractor:
     def count(self):
         return None
 class SiteExtractor(Extractor):
-    def extract(self, url):  # E: `SiteExtractor.extract` overrides parent class `Extractor` in an inconsistent manner
+    def extract(self, url):
         return lookup(url)
-    def name(self):  # E: `SiteExtractor.name` overrides parent class `Extractor` in an inconsistent manner
+    def name(self):
         return "site"
-    async def fetch(self):  # E: `SiteExtractor.fetch` overrides parent class `Extractor` in an inconsistent manner
+    async def fetch(self):
         return 1
     def size(self) -> int:  # E: `SiteExtractor.size` overrides parent class `Extractor` in an inconsistent manner
         return 1

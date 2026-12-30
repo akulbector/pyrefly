@@ -5146,10 +5146,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     || matches!(&want_class_field.0, ClassFieldInner::Method { .. }));
             let relax_parent_attribute = |mut attr: ClassAttribute| {
                 // Relax the parent return type for the override-consistency check when the parent
-                // function's body is a `raise NotImplementedError(...)` placeholder *and* the
-                // parent's return type was inferred (not user-annotated). In that case the
-                // inferred return is `Never` (or `Coroutine[Any, Any, Never]` for `async def`),
-                // which we treat as no real signal about the intended return shape — replace it
+                // function's body is a placeholder, either `raise NotImplementedError(...)` or a
+                // stub of only `pass`, `...` or a docstring, *and* the parent's return type was
+                // inferred (not user-annotated). In that case the inferred return is `Never` or
+                // `None` (or a `Coroutine` of them for `async def`), which we treat as no real
+                // signal about the intended return shape — replace it
                 // with `Any` (sync) or `Coroutine[Any, Any, Any]` (async) so a child override is
                 // not flagged. We preserve the async wrapper because override-consistency is a
                 // structural subset check on attribute types — collapsing an async parent's
@@ -5179,7 +5180,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     if !is_return_inferred {
                         return;
                     }
-                    if placeholder_kind != BodyKind::RaiseNotImplementedError {
+                    if !matches!(
+                        placeholder_kind,
+                        BodyKind::RaiseNotImplementedError | BodyKind::Trivial | BodyKind::Ellipsis
+                    ) {
                         ty.transform_toplevel_callable_signatures(|callable: &mut Callable, _| {
                             callable.ret = callable.ret.clone().promote(self.stdlib);
                         });
