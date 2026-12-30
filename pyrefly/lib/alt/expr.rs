@@ -60,6 +60,7 @@ use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_info::TypeInfo;
 use pyrefly_types::type_level_dsl::TypeShapeDslDomain;
 use pyrefly_types::type_var::Restriction;
+use pyrefly_types::typed_dict::ANONYMOUS_TYPED_DICT_MAX_ITEMS;
 use pyrefly_types::typed_dict::AnonymousTypedDictInner;
 use pyrefly_types::typed_dict::ExtraItems;
 use pyrefly_types::typed_dict::TypedDictField;
@@ -250,8 +251,6 @@ impl Ranged for TypeOrExpr<'_> {
         }
     }
 }
-
-static ANONYMOUS_TYPED_DICT_MAX_ITEMS: usize = 20;
 
 impl<'a> TypeOrExpr<'a> {
     pub(crate) fn infer<Ans: LookupAnswer>(
@@ -2661,11 +2660,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Infers a type for a dictionary literal with the specified items & an optional contextual hint
     /// In order to preserve information about heterogeneous key/value types, we will infer an anonymous
     /// typed dict if the following conditions are met:
-    /// - there cannot already be a contextual hint, unless it is a bare partial placeholder and at
-    ///   least one literal value still contains an unpinned placeholder var (for example `[]` or
-    ///   `{}`). This lets `{"start": d, "tasks": []}` form an anonymous TypedDict so the open
-    ///   container can be pinned by later use, while still letting plain accumulator patterns like
-    ///   `d[k] = {"x": 1}` widen normally.
+    /// - there cannot already be a contextual hint, unless it is a bare partial placeholder, as in
+    ///   `xs = []; xs.append({"x": 1})`. The container is then pinned to the anonymous TypedDict.
+    ///   Later literals written into it are checked against the union of its field types, as for
+    ///   `dict[str, V]` (see `dict_infer`), so pinning the first literal's keys rejects nothing
+    ///   that `dict[str, V]` would accept.
     /// - all the keys must be string literals
     /// - any unpacked value is also an anonymous typed dict
     /// - the dict cannot be empty
@@ -2732,10 +2731,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let bare_partial_hint = matches!(hint, Some(hint) if matches!(hint.types(), [ty] if self.solver().is_partial(ty)));
             // We can create an anonymous typed dict if there's no hint, the size is reasonable,
             // and all keys are string literals. A bare partial hint from first-use inference is
-            // also allowed so heterogeneous literals like `{"start": d, "tasks": []}` can first
-            // form an anonymous TypedDict before the outer container pins their shape. Unpackings
-            // are resolved later - we only allow them if all unpackings resolve to anonymous typed
-            // dicts.
+            // treated as no hint, so the container that the hint comes from keeps the literal's
+            // keys. Unpackings are resolved later - we only allow them if all unpackings resolve
+            // to anonymous typed dicts.
             let mut can_create_anonymous_typed_dict = (hint.is_none() || bare_partial_hint)
                 && items.len() <= ANONYMOUS_TYPED_DICT_MAX_ITEMS
                 && items.iter().all(|item| {
@@ -2855,17 +2853,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             {
                 element.set(Some(self.unions(keys)));
             }
-            let any_field_has_open_placeholder = typed_dict_fields_map.values().any(|field| {
-                field
-                    .ty
-                    .collect_maybe_placeholder_vars()
-                    .iter()
-                    .any(|v| self.solver().var_is_partial(*v))
-            });
             if can_create_anonymous_typed_dict
                 && !typed_dict_fields_map.is_empty()
                 && typed_dict_fields_map.len() <= ANONYMOUS_TYPED_DICT_MAX_ITEMS
-                && (!bare_partial_hint || any_field_has_open_placeholder)
             {
                 let typed_dict_fields: Vec<_> = typed_dict_fields_map.into_iter().collect();
                 return self.heap.mk_anonymous_typed_dict(AnonymousTypedDictInner {

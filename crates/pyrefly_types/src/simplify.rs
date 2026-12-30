@@ -23,6 +23,9 @@ use crate::type_ord::TypeOrd;
 use crate::type_ord::TypeOrdCtx;
 use crate::type_ord::cmp_union_members;
 use crate::type_var::Restriction;
+use crate::typed_dict::ANONYMOUS_TYPED_DICT_MAX_ITEMS;
+use crate::typed_dict::AnonymousTypedDictInner;
+use crate::typed_dict::TypedDictField;
 use crate::types::Type;
 use crate::types::UnionDisplay;
 
@@ -202,7 +205,13 @@ fn unions_internal(
                 ctx,
                 heap,
             );
-            promote_anonymous_typed_dicts(&mut res, stdlib, heap, env);
+            join_anonymous_typed_dicts(
+                &mut res,
+                stdlib,
+                enum_members.unwrap_or(&|_| None),
+                heap,
+                env,
+            );
         }
         collapse_tuple_unions_with_empty(&mut res, ctx, heap);
         collapse_builtins_type(&mut res, heap);
@@ -444,19 +453,72 @@ fn collapse_literals(
     }
 }
 
-/// Promote anonymous typed dicts to `dict[str, value_type]`
-fn promote_anonymous_typed_dicts(
-    types: &mut [Type],
+/// Join the anonymous TypedDicts in a union into one anonymous TypedDict, so that each key keeps
+/// the union of its types in the joined dicts. Every key of an anonymous TypedDict is optional,
+/// and a key that it does not name may hold any of its field types, so a key that only some of
+/// the dicts name gets the value types of the others too. A join with more than
+/// `ANONYMOUS_TYPED_DICT_MAX_ITEMS` keys is promoted to `dict[str, V]`, where `V` is the union of
+/// all field types.
+fn join_anonymous_typed_dicts(
+    types: &mut Vec<Type>,
     stdlib: &Stdlib,
+    enum_members: &dyn Fn(&Class) -> Option<usize>,
     heap: &TypeHeap,
     env: &dyn TypeEnv,
 ) {
-    for ty in types.iter_mut() {
-        if let Type::AnonymousTypedDict(inner) = ty {
-            let value_type = inner.compute_value_type(heap, env);
-            *ty = heap.mk_class_type(stdlib.dict(stdlib.str().clone().to_type(), value_type));
+    let Some(first) = types
+        .iter()
+        .position(|ty| matches!(ty, Type::AnonymousTypedDict(_)))
+    else {
+        return;
+    };
+    let mut dicts = Vec::new();
+    types.retain(|ty| match ty {
+        Type::AnonymousTypedDict(inner) => {
+            dicts.push((**inner).clone());
+            false
         }
+        _ => true,
+    });
+    let union = |tys: Vec<Type>| unions_internal(tys, env, Some(stdlib), Some(enum_members), heap);
+    let value_tys: Vec<Type> = dicts
+        .iter()
+        .map(|inner| inner.compute_value_type(heap, env))
+        .collect();
+    let mut names: SmallSet<&Name> = SmallSet::new();
+    for inner in &dicts {
+        names.extend(inner.fields.iter().map(|(name, _)| name));
     }
+    let joined = if names.len() > ANONYMOUS_TYPED_DICT_MAX_ITEMS {
+        heap.mk_class_type(stdlib.dict(stdlib.str().clone().to_type(), union(value_tys)))
+    } else {
+        let fields = names
+            .into_iter()
+            .map(|name| {
+                let fields: Vec<Option<&TypedDictField>> =
+                    dicts.iter().map(|inner| inner.field(name)).collect();
+                let field = TypedDictField {
+                    ty: union(
+                        fields
+                            .iter()
+                            .zip(&value_tys)
+                            .map(|(field, value_ty)| {
+                                field.map_or_else(|| value_ty.clone(), |field| field.ty.clone())
+                            })
+                            .collect(),
+                    ),
+                    required: fields.iter().all(|field| field.is_some_and(|f| f.required)),
+                    read_only_reason: fields
+                        .iter()
+                        .find_map(|field| field.and_then(|f| f.read_only_reason.clone())),
+                };
+                (name.clone(), field)
+            })
+            .collect();
+        heap.mk_anonymous_typed_dict(AnonymousTypedDictInner { fields })
+    };
+    // Only members after `first` were removed, so `first` is still a valid position.
+    types.insert(first, joined);
 }
 
 fn collapse_tuple_unions_with_empty(types: &mut Vec<Type>, ctx: &TypeOrdCtx, heap: &TypeHeap) {

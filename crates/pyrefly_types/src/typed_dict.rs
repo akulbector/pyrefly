@@ -61,6 +61,11 @@ impl AnonymousTypedDictInner {
     }
 }
 
+/// The most fields an anonymous TypedDict may have. A larger dict literal, or a join of anonymous
+/// TypedDicts with more keys in total, is inferred as `dict[str, V]` instead, which keeps the cost
+/// of checking and joining these types bounded.
+pub const ANONYMOUS_TYPED_DICT_MAX_ITEMS: usize = 20;
+
 // An anonymous typed dict has no class to borrow a name from, so we need a name that we
 // can borrow instead.
 // This is a lazily initialized value, Name::new normally can't be used as the RHS of a static

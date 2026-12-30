@@ -67,9 +67,9 @@ from typing import assert_type
 def test(cond: bool):
     x = {"a": 1, "b": "2"}
     y = {"a": 1, "b": "2", "c": 3}
-    # we promote anonymous typed dicts when unioning
+    # anonymous typed dicts are joined when unioned, so each key keeps its own type
     z = x if cond else y
-    assert_type(z["a"], int | str)
+    assert_type(z["a"], int)
     assert_type(z, dict[str, int | str])
 "#,
 );
@@ -274,8 +274,8 @@ def f(flag: bool) -> None:
     # The concrete branch keeps the inner literal on the regular dict path rather than
     # the lone-bare-partial anonymous TypedDict path, but the empty list is not pinned
     # through this mixed flow hint.
-    reveal_type(bins["b"])  # E: revealed type: dict[str, list[Unknown]]
-    reveal_type(bins["b"]["xs"])  # E: revealed type: list[Unknown]
+    reveal_type(bins["b"])  # E: revealed type: dict[str, list[int] | list[Unknown]]
+    reveal_type(bins["b"]["xs"])  # E: revealed type: list[int] | list[Unknown]
 "#,
 );
 

@@ -12,27 +12,25 @@
 use crate::testcase;
 
 testcase!(
-    bug = "The list element widens to `dict[str, int | None]`",
     test_dict_literal_appended_to_empty_list,
     r#"
 from typing import assert_type
 def f(n: int, d: int):
     frags = []
     frags.append({"first": n, "flag": None if d else 1})
-    assert_type(frags[0]["first"], int | None)
+    assert_type(frags[0]["first"], int)
     assert_type(frags[0]["flag"], int | None)
 "#,
 );
 
 testcase!(
-    bug = "The dict value widens to `dict[str, int | str]`",
     test_dict_literal_assigned_into_empty_dict,
     r#"
 from typing import assert_type
 def f(k: str, n: int):
     by_name = {}
     by_name[k] = {"id": n, "label": "x"}
-    assert_type(by_name[k]["id"], int | str)
+    assert_type(by_name[k]["id"], int)
 "#,
 );
 
@@ -51,7 +49,6 @@ def f(n: int):
 );
 
 testcase!(
-    bug = "The list element widens to `dict[str, int | None]`",
     test_dict_literal_read_through_call_site_inference,
     r#"
 from typing import assert_type
@@ -63,21 +60,20 @@ def first_frag(info):
     return info[0]["first"]
 def missed(n: int, d: int):
     f = first_frag(read_info(n, d))
-    assert_type(f, int | None)
-    return f - (n + 1)  # E: `-` is not supported between `None` and `int`
+    assert_type(f, int)
+    return f - (n + 1)
 "#,
 );
 
 testcase!(
-    bug = "The list element widens to `dict[str, int | str]`",
     test_dict_literals_in_list_literal,
     r#"
 from typing import assert_type
 rows = [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
-assert_type(rows[0]["id"], int | str)
-assert_type(rows[0]["name"], int | str)
+assert_type(rows[0]["id"], int)
+assert_type(rows[0]["name"], str)
 for row in rows:
-    assert_type(row["id"], int | str)
+    assert_type(row["id"], int)
 "#,
 );
 
@@ -125,13 +121,15 @@ def f(c: bool):
 // A key that only one of the joined literals has may hold any value of the other literal,
 // because a dict literal does not stop other keys from being added later.
 testcase!(
-    bug = "The join widens to `dict[str, int | str]`",
     test_dict_literals_with_different_keys_joined,
     r#"
 from typing import assert_type
 def f(c: bool, n: int):
-    d = {"id": n, "name": "a"} if c else {"id": n}
-    assert_type(d["id"], int | str)
+    if c:
+        d = {"id": n, "name": "a"}
+    else:
+        d = {"id": n}
+    assert_type(d["id"], int)
     assert_type(d["name"], str | int)
 "#,
 );
@@ -164,12 +162,13 @@ testcase!(
     test_dict_literal_used_as_open_mapping,
     r#"
 import json
-from typing import assert_type
+from typing import Literal, assert_type
 def mutate(d: dict[str, int | None]) -> None:
     d["other"] = 1
 def f(k: str, n: int):
     d = {"id": n, "parent": None}
     d["parent"] = 5  # E: `Literal[5]` is not assignable to dict key `parent` with type `None`
+    assert_type(d["parent"], None)
     d["new_key"] = 1
     d.update({"more": 2})
     d.update(more=3)
