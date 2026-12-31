@@ -356,3 +356,50 @@ def unused_then_used(flag: bool, a: int, b: str, c: bytes, d: float):
         assert_type(z, None)
 "#,
 );
+
+// Where a branch of a conditional expression is a literal, a name assigned its value holds the
+// literal wherever the test took that branch.
+testcase!(
+    bug = "A conditional expression relates its value to nothing",
+    test_correlated_conditional_expression,
+    r#"
+from typing import Literal, assert_type
+
+def none_body(x: int | None) -> None:
+    y = None if x is None else str(x)
+    if y is not None:
+        assert_type(x, int)  # E: assert_type(int | None, int) failed
+
+def literal_orelse(flag: bool, n: int) -> None:
+    y = n if flag else 0
+    if y != 0:
+        assert_type(flag, Literal[True])  # E: assert_type(bool, Literal[True]) failed
+
+def both_tests(a: int | None, b: int | None) -> None:
+    y = None if a is None or b is None else a + b
+    if y is not None:
+        assert_type(a, int)  # E: assert_type(int | None, int) failed
+        assert_type(b, int)  # E: assert_type(int | None, int) failed
+
+def not_literal(x: int | None, z: str | None) -> None:
+    y = z if x is None else str(x)
+    if y is not None:
+        assert_type(x, int | None)
+
+def reassigned(x: int | None, w: int | None) -> None:
+    y = None if x is None else str(x)
+    x = w
+    if y is not None:
+        assert_type(x, int | None)
+
+def walrus(x: int | None, w: int | None) -> None:
+    y = None if x is None else str(x := w)
+    if y is not None:
+        assert_type(x, int | None)
+
+def self_test(y: int | None) -> None:
+    y = None if y is None else y + 1
+    if y is not None:
+        assert_type(y, int)
+"#,
+);
