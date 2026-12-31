@@ -51,7 +51,7 @@ def gen_reduce_empty_init(xs: list[int]) -> None:
 # probe: gen_const_param
 # `Const` is the fork's opt-in marker for type parameters that keep literal
 # types, like TypeScript's `<const T>`. Other checkers lack the feature.
-from pyrefly_extensions import Const
+from typing_plus import Const
 
 
 def ident[T: Const](x: T) -> T:

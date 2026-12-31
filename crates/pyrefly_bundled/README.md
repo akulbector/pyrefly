@@ -22,7 +22,7 @@ The build script (`build.rs`) runs during compilation and:
    `third_party/typeshed`)
 2. Creates separate tar archives for the stdlib and third-party typeshed files.
    The stdlib archive also holds Pyrefly's own stub-only modules from
-   `pyrefly_stubs/`, such as `pyrefly_extensions`, which get a `3.0-` entry in
+   `pyrefly_stubs/`, such as `typing_plus`, which get a `3.0-` entry in
    the bundled `VERSIONS`.
 3. Compresses the archives using zstd
 4. Saves them to the build output directory

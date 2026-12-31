@@ -52,7 +52,7 @@ special_exports! {
     Index => ("shape_extensions", "Index"),
     /// A type parameter bound that keeps the literal types of the arguments the parameter is
     /// solved from.
-    Const => ("pyrefly_extensions", "Const"),
+    Const => ("typing_plus", "Const"),
     ParamSpec => ("typing" | "typing_extensions", "ParamSpec"),
     TypeVarTuple => ("typing" | "typing_extensions", "TypeVarTuple"),
     Annotated => ("typing" | "typing_extensions", "Annotated"),
@@ -120,7 +120,7 @@ special_exports! {
     ClassVar => ("typing" | "typing_extensions", "ClassVar"),
     TypingMapping => ("typing" | "typing_extensions", "Mapping"),
     TypeForm => ("typing" | "typing_extensions", "TypeForm"),
-    TypeOf => ("pyrefly_extensions", "typeof"),
+    TypeOf => ("typing_plus", "typeof"),
     TypeShapeDslFunction => ("shape_extensions", "shape_transform" | "type_shape_dsl_function"),
     MapIntTuples => ("shape_extensions", "MapIntTuples"),
     NamedInts => ("shape_extensions", "NamedInts"),

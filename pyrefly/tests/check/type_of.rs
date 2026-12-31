@@ -12,7 +12,7 @@ testcase!(
     test_typeof_keeps_inferred_literals,
     r#"
 from typing import Literal, assert_type
-from pyrefly_extensions import typeof
+from typing_plus import typeof
 
 t = (1, "b", False)
 good: typeof[t] = (1, "b", False)
@@ -25,7 +25,7 @@ testcase!(
     test_typeof_function_parameter,
     r#"
 from typing import assert_type
-from pyrefly_extensions import typeof
+from typing_plus import typeof
 
 cfg = {"debug": True, "level": 3}
 
@@ -41,7 +41,7 @@ testcase!(
     test_typeof_annotated_variable_uses_declared_type,
     r#"
 from typing import assert_type
-from pyrefly_extensions import typeof
+from typing_plus import typeof
 
 x: int | str = 42
 
@@ -54,7 +54,7 @@ testcase!(
     test_typeof_reads_narrowed_type,
     r#"
 from typing import assert_type
-from pyrefly_extensions import typeof
+from typing_plus import typeof
 
 def f(x: int | None) -> None:
     if x is not None:
@@ -67,7 +67,7 @@ testcase!(
     test_typeof_class_body,
     r#"
 from typing import assert_type
-from pyrefly_extensions import typeof
+from typing_plus import typeof
 
 class C:
     attr: int = 1
@@ -84,7 +84,7 @@ testcase!(
     r#"
 from typing import assert_type
 import mod
-from pyrefly_extensions import typeof
+from typing_plus import typeof
 
 class C:
     attr: str = ""
@@ -99,7 +99,7 @@ testcase!(
     test_typeof_in_type_alias,
     r#"
 from typing import Literal, TypeAlias, assert_type
-from pyrefly_extensions import typeof
+from typing_plus import typeof
 
 t = (1, "b")
 A = list[typeof[t]]
@@ -117,7 +117,7 @@ testcase!(
     test_typeof_forward_reference,
     r#"
 from typing import Literal, assert_type
-from pyrefly_extensions import typeof
+from typing_plus import typeof
 
 def f() -> typeof[later]:  # E: `later` is uninitialized
     return 1
@@ -136,7 +136,7 @@ testcase!(
     r#"
 from __future__ import annotations
 from typing import Literal, assert_type
-from pyrefly_extensions import typeof
+from typing_plus import typeof
 
 def f() -> typeof[later]:
     return 1
@@ -151,7 +151,7 @@ testcase!(
     test_typeof_cycle,
     r#"
 from __future__ import annotations
-from pyrefly_extensions import typeof
+from typing_plus import typeof
 
 x: typeof[x] = 1  # E: Circular reference to `x` in annotation
 a: typeof[b] = 1  # E: Circular reference to `b` in annotation
@@ -162,7 +162,7 @@ b: typeof[a] = 2  # E: Circular reference to `a` in annotation
 testcase!(
     test_typeof_invalid_arguments,
     r#"
-from pyrefly_extensions import typeof
+from typing_plus import typeof
 
 z = 1
 a: typeof[z + 1]  # E: Expected a name or a dotted name of a module or class attribute in `typeof`

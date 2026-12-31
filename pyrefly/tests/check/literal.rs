@@ -8,10 +8,10 @@
 use crate::test::util::TestEnv;
 use crate::testcase;
 
-/// A stub for the `Const` marker in the fork's `pyrefly_extensions` module.
+/// A stub for the `Const` marker in the fork's `typing_plus` module.
 fn const_env() -> TestEnv {
     TestEnv::one(
-        "pyrefly_extensions",
+        "typing_plus",
         r#"
 class Const[B]: ...
 "#,
@@ -759,7 +759,7 @@ testcase!(
     const_env(),
     r#"
 from typing import Literal, assert_type
-from pyrefly_extensions import Const
+from typing_plus import Const
 
 def ident[T: Const](x: T) -> T:
     return x
@@ -781,7 +781,7 @@ testcase!(
     const_env(),
     r#"
 from typing import Literal, assert_type
-from pyrefly_extensions import Const
+from typing_plus import Const
 
 def first[T: Const](a: T, b: T) -> T:
     return a
@@ -796,7 +796,7 @@ testcase!(
     const_env(),
     r#"
 from typing import Literal, TypeVar, assert_type
-from pyrefly_extensions import Const
+from typing_plus import Const
 
 def ints[T: Const[int]](x: T) -> T:
     return x
@@ -819,12 +819,12 @@ legacy_str(1)  # E: `Literal[1]` is not assignable to upper bound `str` of type 
 "#,
 );
 
-// The bundled `pyrefly_extensions` module provides `Const`.
+// The bundled `typing_plus` module provides `Const`.
 testcase!(
     test_const_from_bundled_module,
     r#"
 from typing import Literal, assert_type
-from pyrefly_extensions import Const
+from typing_plus import Const
 
 def ident[T: Const](x: T) -> T:
     return x

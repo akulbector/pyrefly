@@ -38,7 +38,7 @@ TypeScript counterpart that needs an annotation the Python probe does not have, 
 as a parameter type under `--strict`, fails, because TypeScript cannot infer it.
 
 One probe, `gen_const_param`, uses a feature that only the fork has: it imports
-`Const` from the fork's `pyrefly_extensions` module, so other Python checkers fail it.
+`Const` from the fork's `typing_plus` module, so other Python checkers fail it.
 
 ## Adding a probe
 

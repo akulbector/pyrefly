@@ -181,7 +181,7 @@ Each cell is probes passed out of probes scored. n/a probes are not scored.
 - `disc_destructured_bool`: line 7: [assert-type] assert_type(int | str, int) failed
 - `disc_nested_unpack`: line 8: [assert-type] assert_type(int | str, int) failed
 - `gen_union_unpack`: line 2: [invalid-annotation] `Unpack` is not allowed in this context; line 7: [assert-type] assert_type(Unknown, int | str) failed
-- `gen_const_param`: line 4: [missing-import] Cannot find module `pyrefly_extensions`; line 13: [assert-type] assert_type(tuple[str, int], tuple[Literal['a'], Literal[1]]) failed
+- `gen_const_param`: line 4: [missing-import] Cannot find module `typing_plus`; line 13: [assert-type] assert_type(tuple[str, int], tuple[Literal['a'], Literal[1]]) failed
 - `shape_dict_append`: line 5: [assert-type] assert_type(int | str, int) failed
 - `shape_dict_join`: line 7: [assert-type] assert_type(int | str, int) failed
 - `shape_misspelled_key`: line 5: expected an error, got none
@@ -221,7 +221,7 @@ Each cell is probes passed out of probes scored. n/a probes are not scored.
 - `rt_hasattr_object`: line 4: [reportAttributeAccessIssue] Cannot access attribute "name" for class "object"
 - `gen_union_unpack`: line 2: [reportInvalidTypeArguments] Union requires two or more type arguments; line 2: [reportInvalidTypeForm] TypeVarTuple is not allowed in this context; line 7: [reportAssertTypeFailure] "assert_type" mismatch: expected "int | str" but received "Unknown"
 - `gen_reduce_empty_init`: line 5: [reportAssertTypeFailure] "assert_type" mismatch: expected "list[int]" but received "list[Unknown]"
-- `gen_const_param`: line 4: [reportMissingImports] Import "pyrefly_extensions" could not be resolved
+- `gen_const_param`: line 4: [reportMissingImports] Import "typing_plus" could not be resolved
 - `shape_dict_key`: line 4: [reportAssertTypeFailure] "assert_type" mismatch: expected "int" but received "Unknown"; line 5: [reportAssertTypeFailure] "assert_type" mismatch: expected "str" but received "Unknown"
 - `shape_dict_from_func`: line 7: [reportAssertTypeFailure] "assert_type" mismatch: expected "int" but received "Unknown"
 - `shape_dict_append`: line 5: [reportAssertTypeFailure] "assert_type" mismatch: expected "int" but received "Unknown"

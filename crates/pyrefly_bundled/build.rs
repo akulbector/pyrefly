@@ -191,7 +191,7 @@ fn main() -> Result<(), std::io::Error> {
     create_archive(
         &[
             (typeshed_input.join("stdlib"), stdlib.clone()),
-            // Pyrefly's own modules, such as `pyrefly_extensions`, are top-level stdlib modules.
+            // Pyrefly's own modules, such as `typing_plus`, are top-level stdlib modules.
             (pyrefly_stubs_input.clone(), stdlib.clone()),
             // Must match `pyrefly_bundled::TYPESHED_OVERLAY_DIR`.
             (

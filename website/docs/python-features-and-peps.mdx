@@ -39,7 +39,7 @@ description: Typing features and associated PEPs available in each Python versio
 
 ## Pyrefly extensions
 
-Pyrefly bundles a stub-only module, `pyrefly_extensions`, with typing features that other type checkers do not support. The module does not exist at run time, so import it under `TYPE_CHECKING` and postpone the evaluation of annotations that use it, for example with `from __future__ import annotations`.
+Pyrefly bundles a stub-only module, `typing_plus`, with typing features that other type checkers do not support. The module does not exist at run time, so import it under `TYPE_CHECKING` and postpone the evaluation of annotations that use it, for example with `from __future__ import annotations`.
 
 ### `typeof`
 
@@ -50,7 +50,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from pyrefly_extensions import typeof
+    from typing_plus import typeof
 
 DEFAULTS = {"debug": False, "level": 3}
 

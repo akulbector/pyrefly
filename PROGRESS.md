@@ -11,7 +11,7 @@ upstream commit `9a18e5519` plus the commits listed here. Every feature has its 
 | 2. Enum narrowing | `enum_narrow.rs` | `in`/`not in` with members; `StrEnum` and `IntEnum` compared with raw values; `.value` and `.name` comparisons; `C(1)` gives the member. |
 | 2. Destructured discriminants | `destructured_narrow.rs` | After `kind, payload = p`, a test on `kind` narrows `payload`, and the reverse. |
 | 2. `in`, `callable`, `hasattr` | `membership_narrow.rs` | `"k" in v` on TypedDict unions; `callable(x)` no longer gives `Never`; options `typed-dict-key-narrowing` and `strict-hasattr-narrowing`. |
-| 2. `typeof` | `type_of.rs` | `typeof[x]` from the bundled `pyrefly_extensions` module. |
+| 2. `typeof` | `type_of.rs` | `typeof[x]` from the bundled `typing_plus` module. |
 | 3. Facts relating several names | `relational_narrow.rs` | The `a and b` example in INTENT.md reveals `Literal[False]`. Works through `or`, `assert`, early returns, `elif` and `while`. |
 | 4. Correlated values | `correlated_values.rs` | Names assigned together in branches keep their combinations. Narrowing one narrows the others, and operations on them are checked once per combination (at most 4). |
 | 5. Literal preservation | `literal.rs` | `def f[T: Const](x: T)` keeps literal types. `StrEnum`/`IntEnum` members are assignable to their literal values (option `enum-member-literal-compat`). |
@@ -52,7 +52,7 @@ upstream costs with `--preset default`.
 - Attributes set to `None` before their real value still give errors (upstream and pyright do too).
 - A misspelled dict key is reported only for local dicts that are never passed on, changed or
   captured. Elsewhere, a key that no literal names reads as `Any`.
-- `pyrefly_extensions` exists only for the type checker. Code must import it under `TYPE_CHECKING`.
+- `typing_plus` exists only for the type checker. Code must import it under `TYPE_CHECKING`.
 - Nested unpacking (`kind, (x, y) = p`) and names unpacked before a loop do not narrow.
 - Correlated values are not used for call argument lists.
 - Call-site inference does not cross modules. ROUGH-EDGES.md explains why it would break incremental

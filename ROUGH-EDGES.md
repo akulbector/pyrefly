@@ -167,4 +167,4 @@ defining module and across module boundaries.
   overflows the unoptimized debug stack identically on upstream `9a18e5519` and fork).
 - `cargo test -p pyrefly --lib`: **7,827 passed, 0 failed**.
 - `cargo clippy -p pyrefly --lib --bins --no-deps`: 0 warnings in modified files.
-- `pyrefly_extensions` bundled-stub check on `pyrefly-final` after `touch crates/pyrefly_bundled/build.rs`: passed (`rc = 0`).
+- `typing_plus` bundled-stub check on `pyrefly-final` after `touch crates/pyrefly_bundled/build.rs`: passed (`rc = 0`).

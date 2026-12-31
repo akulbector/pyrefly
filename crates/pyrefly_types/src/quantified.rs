@@ -59,7 +59,7 @@ use crate::types::Type;
 /// It also records the kind of type parameter it declares, the kind of restriction it writes, and
 /// whether it writes a default and a variance, so that a declaration without them needs no lookup,
 /// and the shape-extension kinds of restriction need none either. `preserves_literals` records a
-/// `pyrefly_extensions.Const` marker on the bound: solving the parameter keeps the literal types
+/// `typing_plus.Const` marker on the bound: solving the parameter keeps the literal types
 /// of its arguments instead of promoting them.
 #[derive(Debug, Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TParamDecl {
