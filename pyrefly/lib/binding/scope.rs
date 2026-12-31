@@ -9381,10 +9381,11 @@ impl<'a> BindingsBuilder<'a> {
             .merge_table(paths, &made, all_names);
         // The names that get a phi at a merge of a few paths that are not a loop's, each with its
         // phi, its value on each path, and whether the paths give it different values rather than
-        // only different narrows. A loop's paths hold values that later passes change, and a path
-        // that stands for several states has no single value for a name.
+        // only different narrows. The paths into a loop's head hold values that later passes
+        // change, and a path that stands for several states has no single value for a name. The
+        // merge of a loop's `break`s is after every pass: the path that falls off the loop holds
+        // the head's values, which join every pass's.
         let mut correlated = (!merge_style.is_loop()
-            && closing.is_none()
             && (2..=MAX_CORRELATED_PATHS).contains(&n_flows)
             && paths.iter().all(|path| path.more.is_empty()))
         .then(Vec::new);
