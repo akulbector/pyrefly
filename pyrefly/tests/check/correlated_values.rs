@@ -415,3 +415,80 @@ def self_test(y: int | None) -> None:
         assert_type(y, int)
 "#,
 );
+
+testcase!(
+    test_correlated_loop_break,
+    r#"
+from typing import assert_type
+def f(items: list[int]):
+    found = False
+    hit = None
+    for item in items:
+        if item > 0:
+            found = True
+            hit = item
+            break
+    if found:
+        assert_type(hit, int)
+    else:
+        assert_type(hit, None)
+"#,
+);
+
+testcase!(
+    test_correlated_while_break,
+    r#"
+from typing import assert_type
+def f(items: list[int]):
+    hit = None
+    i = 0
+    while i < len(items):
+        if items[i] > 0:
+            hit, kind = items[i], "found"
+            break
+        i += 1
+    else:
+        kind = "missing"
+    if kind == "found":
+        assert_type(hit, int)
+"#,
+);
+
+// The path that leaves the loop at its head holds every value that its passes give the names.
+testcase!(
+    test_correlated_loop_break_back_edge_writes,
+    r#"
+from typing import assert_type
+def f(items: list[int]):
+    found = False
+    hit = None
+    for item in items:
+        if item > 0:
+            found = True
+            hit = item
+            break
+        hit = str(item)
+    if found:
+        assert_type(hit, int)
+    else:
+        assert_type(hit, str | None)
+"#,
+);
+
+testcase!(
+    test_correlated_loop_head_values,
+    r#"
+from typing import assert_type
+def f(items: list[int]):
+    found = False
+    hit = None
+    for item in items:
+        if item > 0:
+            found = True
+            hit = item
+        if item > 10:
+            break
+    if found:
+        assert_type(hit, int | None)
+"#,
+);
