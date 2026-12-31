@@ -225,10 +225,30 @@ testcase!(
     test_destructured_nested,
     r#"
 from typing import Literal, assert_type
-def f(p: tuple[Literal["a"], tuple[int, int]] | tuple[Literal["b"], tuple[str, str]]) -> None:
+def f(p: tuple[Literal["a"], tuple[int, int]] | tuple[Literal["b"], tuple[str, bytes]]) -> None:
     kind, (x, y) = p
     if kind == "a":
-        assert_type(x, int | str)
+        assert_type(x, int)  # E: assert_type(int | str, int) failed
+        assert_type(y, int)  # E: assert_type(bytes | int, int) failed
+    else:
+        assert_type(x, str)  # E: assert_type(int | str, str) failed
+    if isinstance(y, bytes):
+        assert_type(kind, Literal["b"])  # E: assert_type(Literal['a', 'b'], Literal['b']) failed
+        assert_type(x, str)
+
+def deeper(
+    p: tuple[Literal["a"], tuple[int, tuple[int]]] | tuple[Literal["b"], tuple[str, tuple[str]]],
+) -> None:
+    kind, (_, (z,)) = p
+    if kind == "b":
+        assert_type(z, str)  # E: assert_type(int | str, str) failed
+
+def reassigned(p: tuple[Literal["a"], tuple[int, int]] | tuple[Literal["b"], tuple[str, str]], s: str) -> None:
+    kind, (x, y) = p
+    x = s
+    if kind == "a":
+        assert_type(x, str)
+        assert_type(y, int)  # E: assert_type(int | str, int) failed
 "#,
 );
 
