@@ -111,6 +111,7 @@ use crate::binding::expr::Usage;
 use crate::binding::function::SelfAssignments;
 use crate::binding::narrow::AtomicNarrowOp;
 use crate::binding::narrow::Clauses;
+use crate::binding::narrow::ConditionalValue;
 use crate::binding::narrow::NarrowOps;
 use crate::binding::narrow::TestClauses;
 use crate::binding::raises::Op;
@@ -5373,6 +5374,20 @@ impl Scopes {
             .filter(|name| name != guard)
             .map(|name| (name, None));
         scope.add_guarded_initializations(guard, test, guard_value, names);
+    }
+
+    /// Record what `conditional` proves of `name`, just assigned its value. As in a boolean
+    /// operation, a clause recorded before `relations_start` could be materialized as a narrow in
+    /// a cleanup or eager nested scope.
+    pub(crate) fn record_conditional_value(&mut self, name: &Name, conditional: ConditionalValue) {
+        let scope = self.current_mut();
+        if conditional.range.start() >= scope.relations_start {
+            scope
+                .flow
+                .facts
+                .clauses
+                .insert_all(conditional.clauses(name));
+        }
     }
 
     /// Activate initialization facts and narrow unchanged assignments to their branch values.
@@ -11049,6 +11064,15 @@ impl<'a> BindingsBuilder<'a> {
     /// current path. A boolean operation's operands are bound as tests from the paths on which
     /// evaluation reaches them, and the current path is back where it started.
     pub(crate) fn bind_test(&mut self, test: &mut Expr, usage: &mut Usage) -> BoundTest {
+        self.bind_test_with_clauses(test, usage).0
+    }
+
+    /// As `bind_test`, and also return the clauses that the test proves on each path.
+    pub(crate) fn bind_test_with_clauses(
+        &mut self,
+        test: &mut Expr,
+        usage: &mut Usage,
+    ) -> (BoundTest, TestClauses) {
         match test {
             // A negation's paths are its operand's, swapped.
             Expr::UnaryOp(ExprUnaryOp {
@@ -11056,18 +11080,24 @@ impl<'a> BindingsBuilder<'a> {
                 operand,
                 ..
             }) => {
-                let BoundTest {
-                    true_path,
-                    false_path,
-                } = self.bind_test(operand, usage);
-                BoundTest {
-                    true_path: false_path,
-                    false_path: true_path,
-                }
+                let (
+                    BoundTest {
+                        true_path,
+                        false_path,
+                    },
+                    clauses,
+                ) = self.bind_test_with_clauses(operand, usage);
+                (
+                    BoundTest {
+                        true_path: false_path,
+                        false_path: true_path,
+                    },
+                    clauses.negate(),
+                )
             }
             Expr::BoolOp(_) => {
                 let start = self.start_test();
-                let (mut false_path, _) = self.bind_test_from(test, usage, &start, true);
+                let (mut false_path, clauses) = self.bind_test_from(test, usage, &start, true);
                 let mut true_path = self.scopes.current_mut().take_path(&start);
                 let checked = self.finish_test(start);
                 let scope = self.scopes.current();
@@ -11075,10 +11105,13 @@ impl<'a> BindingsBuilder<'a> {
                     scope.assume_initialized_on_path(&mut true_path, name);
                     scope.assume_initialized_on_path(&mut false_path, name);
                 }
-                BoundTest {
-                    true_path: TestPath(PathChange::Delta(true_path)),
-                    false_path: TestPath(PathChange::Delta(false_path)),
-                }
+                (
+                    BoundTest {
+                        true_path: TestPath(PathChange::Delta(true_path)),
+                        false_path: TestPath(PathChange::Delta(false_path)),
+                    },
+                    clauses,
+                )
             }
             _ => {
                 self.ensure_expr(test, usage);
@@ -11086,10 +11119,14 @@ impl<'a> BindingsBuilder<'a> {
                     self.scopes.raise_point(Op::TruthTest);
                 }
                 let ops = NarrowOps::from_expr(self, Some(test));
-                BoundTest {
-                    false_path: TestPath(PathChange::Narrows(ops.negate())),
-                    true_path: TestPath(PathChange::Narrows(ops)),
-                }
+                let clauses = TestClauses::from_narrows(&ops);
+                (
+                    BoundTest {
+                        false_path: TestPath(PathChange::Narrows(ops.negate())),
+                        true_path: TestPath(PathChange::Narrows(ops)),
+                    },
+                    clauses,
+                )
             }
         }
     }

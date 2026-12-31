@@ -150,6 +150,7 @@ use crate::binding::function::LastPathExpr;
 use crate::binding::function::function_last_expressions;
 use crate::binding::metadata::BindingsMetadata;
 use crate::binding::narrow::AtomicNarrowOp;
+use crate::binding::narrow::ConditionalValue;
 use crate::binding::narrow::NarrowOp;
 use crate::binding::narrow::NarrowOps;
 use crate::binding::narrow::NarrowingSubject;
@@ -819,6 +820,8 @@ pub(crate) struct BindingsBuilder<'a> {
     /// The range of the boolean operation whose value was bound last, its operator, and the names
     /// that its path through every operand initializes and the merge after it does not.
     pub(crate) bool_op_initializations: Option<(TextRange, BoolOp, Vec<Name>)>,
+    /// What the conditional expression whose value was bound last proves of a name assigned it.
+    pub(crate) conditional_value: Option<ConditionalValue>,
     /// For each name assignment whose value assigns names with walruses after reading them, those
     /// names, which a condition stored in the name can no longer narrow by their attributes (see
     /// `NarrowOps::without_stale_tests`).
@@ -1602,6 +1605,7 @@ impl Bindings {
             deferred_captures: Vec::new(),
             checked_reads: Vec::new(),
             bool_op_initializations: None,
+            conditional_value: None,
             condition_writes: SmallMap::new(),
             unpackings: SmallMap::new(),
             pending_correlations: Vec::new(),

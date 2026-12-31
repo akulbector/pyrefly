@@ -1134,6 +1134,55 @@ impl TestClauses {
     }
 }
 
+/// What a conditional expression `body if test else orelse` with a literal branch proves of a name
+/// assigned its value: wherever the test took that branch, the name holds the literal.
+#[derive(Debug)]
+pub(crate) struct ConditionalValue {
+    pub(crate) range: TextRange,
+    /// For each literal branch, the clauses that hold where the test did not take it, and the value
+    /// test that the literal passes.
+    cases: Vec<(Vec<Arc<Clause>>, AtomicNarrowOp)>,
+}
+
+impl ConditionalValue {
+    /// The facts of the conditional expression at `range`, whose test has the clauses `test`, if
+    /// `body` or `orelse` is a literal.
+    pub(crate) fn new(
+        range: TextRange,
+        test: TestClauses,
+        body: &Expr,
+        orelse: &Expr,
+    ) -> Option<Self> {
+        let literal_test = |x: &Expr| match x {
+            Expr::NoneLiteral(_) | Expr::BooleanLiteral(_) => Some(AtomicNarrowOp::Is(x.clone())),
+            Expr::NumberLiteral(_) | Expr::StringLiteral(_) | Expr::BytesLiteral(_) => {
+                Some(AtomicNarrowOp::Eq(x.clone()))
+            }
+            _ => None,
+        };
+        let cases: Vec<_> = [(test.if_false, body), (test.if_true, orelse)]
+            .into_iter()
+            .filter_map(|(clauses, branch)| Some((clauses, literal_test(branch)?)))
+            .collect();
+        (!cases.is_empty()).then_some(Self { range, cases })
+    }
+
+    /// The clauses that hold after `name` is assigned the value: for each literal branch, each
+    /// clause that holds where the test did not take it, or the name passes the literal's test.
+    /// A clause that tests `name` is of its previous value, so it is left out.
+    pub(crate) fn clauses<'a>(&'a self, name: &'a Name) -> impl Iterator<Item = Arc<Clause>> + 'a {
+        self.cases.iter().flat_map(move |(clauses, op)| {
+            let value = ClauseTest::new(name.clone(), op.clone()).map(|test| Clause {
+                tests: Box::new([test]),
+            });
+            clauses
+                .iter()
+                .filter(move |clause| clause.tests.iter().all(|test| &test.name != name))
+                .filter_map(move |clause| clause.or(value.as_ref()?))
+        })
+    }
+}
+
 /// A clause recorded on a path together with a bitmask tracking which of its tests may have been
 /// ruled out by narrows on the path. Only the solver decides whether a test was actually ruled
 /// out; a clause implies a narrow only of a name whose other tests may all have been ruled out.

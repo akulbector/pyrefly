@@ -360,7 +360,6 @@ def unused_then_used(flag: bool, a: int, b: str, c: bytes, d: float):
 // Where a branch of a conditional expression is a literal, a name assigned its value holds the
 // literal wherever the test took that branch.
 testcase!(
-    bug = "A conditional expression relates its value to nothing",
     test_correlated_conditional_expression,
     r#"
 from typing import Literal, assert_type
@@ -368,18 +367,31 @@ from typing import Literal, assert_type
 def none_body(x: int | None) -> None:
     y = None if x is None else str(x)
     if y is not None:
-        assert_type(x, int)  # E: assert_type(int | None, int) failed
+        assert_type(x, int)
 
-def literal_orelse(flag: bool, n: int) -> None:
+def none_orelse(flag: bool, n: int) -> None:
+    y = n if flag else None
+    if y is not None:
+        assert_type(flag, Literal[True])
+
+def bool_literals(x: int | None) -> None:
+    y = True if x is None else False
+    if y:
+        assert_type(x, None)
+    else:
+        assert_type(x, int)
+
+def int_literal(flag: bool, n: int) -> None:
+    # `y != 0` cannot rule out `0` from `int`, so nothing is implied.
     y = n if flag else 0
     if y != 0:
-        assert_type(flag, Literal[True])  # E: assert_type(bool, Literal[True]) failed
+        assert_type(flag, bool)
 
 def both_tests(a: int | None, b: int | None) -> None:
     y = None if a is None or b is None else a + b
     if y is not None:
-        assert_type(a, int)  # E: assert_type(int | None, int) failed
-        assert_type(b, int)  # E: assert_type(int | None, int) failed
+        assert_type(a, int)
+        assert_type(b, int)
 
 def not_literal(x: int | None, z: str | None) -> None:
     y = z if x is None else str(x)

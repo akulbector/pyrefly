@@ -828,6 +828,7 @@ impl<'a> BindingsBuilder<'a> {
         let type_alias_index = is_definitely_type_alias.then(|| self.type_alias_index(name));
         // The names the value assigns after reading them (see `NarrowOps::without_stale_tests`).
         let mut written_after_read = SmallSet::new();
+        let mut conditional_value = None;
         if ensure_assigned {
             if type_alias_index.is_some() {
                 self.ensure_type_with_usage(
@@ -842,6 +843,10 @@ impl<'a> BindingsBuilder<'a> {
             } else {
                 let walruses = self.walrus_targets.len();
                 self.ensure_expr(&mut value, current.usage());
+                // A walrus may assign a name of the test after the test.
+                conditional_value = self.conditional_value.take().filter(|conditional| {
+                    conditional.range == value.range() && self.walrus_targets.len() == walruses
+                });
                 if self.walrus_targets.len() > walruses {
                     written_after_read = self.names_written_after_read(&value, walruses);
                 }
@@ -887,6 +892,9 @@ impl<'a> BindingsBuilder<'a> {
             };
             self.scopes
                 .guard_initializations_by_value(&name.id, test, names, range);
+        }
+        if let Some(conditional) = conditional_value {
+            self.scopes.record_conditional_value(&name.id, conditional);
         }
         let ann = match direct_ann {
             Some((_, idx)) => Some((AnnotationStyle::Direct, idx)),

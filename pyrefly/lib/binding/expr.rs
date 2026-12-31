@@ -66,6 +66,7 @@ use crate::binding::bindings::BindingsBuilder;
 use crate::binding::bindings::InitializationStatus;
 use crate::binding::bindings::NameLookupResult;
 use crate::binding::narrow::AtomicNarrowOp;
+use crate::binding::narrow::ConditionalValue;
 use crate::binding::narrow::NarrowOps;
 use crate::binding::narrow::NarrowSource;
 use crate::binding::raises::Op;
@@ -889,7 +890,8 @@ impl<'a> BindingsBuilder<'a> {
                 // and the `orelse` on the one on which it is false. The test is bound before
                 // forking so walrus-defined names are in the base flow and visible to both
                 // branches.
-                let bound = self.bind_test(&mut x.test, &mut usage.as_condition());
+                let (bound, clauses) =
+                    self.bind_test_with_clauses(&mut x.test, &mut usage.as_condition());
                 let static_test = self.sys_info.evaluate_bool_with_sys_info(&x.test);
                 self.start_fork_and_branch(x.range);
                 match static_test {
@@ -924,6 +926,8 @@ impl<'a> BindingsBuilder<'a> {
                         self.write_test_path_for_branch(bound.false_path, &x.orelse);
                         self.ensure_expr(&mut x.orelse, usage);
                         self.finish_branch();
+                        self.conditional_value =
+                            ConditionalValue::new(x.range, clauses, &x.body, &x.orelse);
                     }
                 }
                 self.finish_exhaustive_fork();
