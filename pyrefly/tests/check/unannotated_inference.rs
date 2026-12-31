@@ -92,6 +92,22 @@ assert_type(Bag().items, list[int | str | bytes])
 );
 
 testcase!(
+    test_attribute_empty_container_from_calls_reading_it,
+    r#"
+from typing import Any, assert_type
+class Bag:
+    def __init__(self):
+        self.items = []
+        self.lengths = []
+    def add(self):
+        self.items.append(self.items)
+        self.lengths.append(len(self.items))
+assert_type(Bag().items, list[Any])
+assert_type(Bag().lengths, list[int])
+"#,
+);
+
+testcase!(
     test_call_site_return_type,
     r#"
 from typing import assert_type

@@ -4290,7 +4290,7 @@ pub(crate) enum ClassFieldDefinition {
     /// Implicitly defined in a method, without any explicit reference
     /// in the class body.
     DefinedInMethod {
-        values: Vec<ExprOrBinding>,
+        values: ThinVec<ExprOrBinding>,
         /// The index in `values` where the assignments in methods that are not constructors
         /// begin, when a constructor assigns the attribute too, and `values.len()` otherwise.
         /// Constructor assignments come first because constructors are processed first.
@@ -4310,6 +4310,10 @@ pub(crate) enum ClassFieldDefinition {
         has_instance_write: bool,
         /// Initialization coverage does not change the defining method's classification.
         initialized_by_constructor_helper: bool,
+        /// The calls of a method on the attribute through a method's receiver, such as
+        /// `self.items.append(v)`. They give the element types of an empty container that the
+        /// values assign, as the uses of a local name do.
+        calls: ThinVec<ExprCall>,
     },
 }
 

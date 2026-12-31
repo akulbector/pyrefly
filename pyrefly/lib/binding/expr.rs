@@ -1137,6 +1137,11 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 // Default: recurse into children as for any other expr.
                 x.recurse_mut(&mut |x| self.ensure_expr(x, usage));
+                if self.infer_with_first_use()
+                    && let Expr::Call(call) = x
+                {
+                    self.scopes.record_self_attr_call(call);
+                }
             }
             Expr::Named(x) => {
                 // For scopes defined in terms of Definitions, we should normally already have the name in Static, but

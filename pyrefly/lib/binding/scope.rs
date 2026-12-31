@@ -40,6 +40,7 @@ use ruff_python_ast::BoolOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprBoolOp;
+use ruff_python_ast::ExprCall;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::ExprUnaryOp;
 use ruff_python_ast::ExprYield;
@@ -49,6 +50,7 @@ use ruff_python_ast::Parameters;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtReturn;
 use ruff_python_ast::UnaryOp;
+use ruff_python_ast::helpers::any_over_expr;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::statement_visitor::StatementVisitor;
 use ruff_python_ast::statement_visitor::walk_stmt;
@@ -1559,6 +1561,9 @@ struct ScopeClass {
     /// Names that classes nested in this body write through `global` or `nonlocal` without this
     /// body binding them, whose writes are in this body's flow (see `ClassCapturedWrite`).
     nested_captured_writes: SmallMap<Name, MutableCaptureKind>,
+    /// The calls of a method on each attribute of the methods' receiver (see
+    /// `Scopes::record_self_attr_call`).
+    attribute_calls: SmallMap<Name, ThinVec<ExprCall>>,
 }
 
 impl ScopeClass {
@@ -1580,6 +1585,7 @@ impl ScopeClass {
             has_protocol_base,
             docstring_range,
             nested_captured_writes: SmallMap::new(),
+            attribute_calls: SmallMap::new(),
         }
     }
 
@@ -4749,6 +4755,41 @@ impl Scopes {
         true
     }
 
+    /// Record a call of a method on an attribute of a method's receiver, such as
+    /// `self.items.append(v)`, on the method's class, for the attribute's type. A call whose
+    /// arguments read the attribute is left out: its arguments' types depend on the type that
+    /// it would give the attribute.
+    pub(crate) fn record_self_attr_call(&mut self, call: &ExprCall) {
+        if let Expr::Attribute(method) = &*call.func
+            && let Expr::Attribute(attr) = &*method.value
+            && let Expr::Name(receiver) = &*attr.value
+            && !call
+                .arguments
+                .args
+                .iter()
+                .chain(call.arguments.keywords.iter().map(|kw| &kw.value))
+                .any(|arg| {
+                    any_over_expr(arg, |x: &Expr| {
+                        matches!(x, Expr::Attribute(read) if read.attr.id == attr.attr.id
+                            && matches!(&*read.value, Expr::Name(name) if name.id == receiver.id))
+                    })
+                })
+            && let Some((method_idx, _)) = self.find_receiver_method_index(&receiver.id)
+            && let Some(class_scope) = self.scopes[..method_idx].iter_mut().rev().find_map(|node| {
+                match &mut node.scope.kind {
+                    ScopeKind::Class(class_scope) => Some(class_scope),
+                    _ => None,
+                }
+            })
+        {
+            class_scope
+                .attribute_calls
+                .entry(attr.attr.id.clone())
+                .or_default()
+                .push(call.clone());
+        }
+    }
+
     /// Record a local bound to the result of a `__new__` call inside `__new__`, such as
     /// `result = super().__new__(cls)`, so that attributes assigned on it count as
     /// initializing the new instance.
@@ -6410,6 +6451,7 @@ impl Scopes {
         let nested_captured_writes = mem::take(&mut class_scope.nested_captured_writes);
         let attributes_set_on_new_instance =
             mem::take(&mut class_scope.attributes_set_on_new_instance);
+        let mut attribute_calls = mem::take(&mut class_scope.attribute_calls);
         let method_attrs: Vec<_> = class_scope.method_defined_attributes().collect();
         // Preserve Final's constructor-scope policy separately from direct definition sites.
         let mut recognized_instance_attrs = SmallMap::new();
@@ -6680,12 +6722,13 @@ impl Scopes {
                         *other_method_values_start = method_values.len() as u32;
                     }
                 } else if !field_definitions.contains_key_hashed(name.as_ref()) {
+                    let calls = attribute_calls.shift_remove(name.key()).unwrap_or_default();
                     field_definitions.insert_hashed(
                         name,
                         (
                             ClassFieldDefinition::DefinedInMethod {
                                 other_method_values_start: values.len() as u32,
-                                values,
+                                values: ThinVec::from(values),
                                 annotation,
                                 method,
                                 receiver_kind,
@@ -6694,6 +6737,7 @@ impl Scopes {
                                     MethodSelfKind::Instance
                                 ),
                                 initialized_by_constructor_helper: false,
+                                calls,
                             },
                             range,
                             initialized.into(),

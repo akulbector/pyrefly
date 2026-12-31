@@ -100,6 +100,8 @@ use crate::alt::attr::ClassBase;
 use crate::alt::attr::NoAccessReason;
 use crate::alt::call::CallTargetLookup;
 use crate::alt::callable::AnyTypeSite;
+use crate::alt::callable::CallArg;
+use crate::alt::callable::CallKeyword;
 use crate::alt::class::attrs::attrs_setattr_frozen;
 use crate::alt::class::attrs::is_attrs_function;
 use crate::alt::class::pydantic::pydantic_read_only_reason;
@@ -2323,6 +2325,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             .iter()
                             .enumerate()
                             .map(|(i, value)| (value, i >= *other_method_values_start as usize)),
+                        &[],
                         class,
                         name,
                         None,
@@ -2355,6 +2358,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 method: _,
                 annotation: annot,
                 receiver_kind,
+                calls,
                 ..
             } => {
                 let direct_annotation = annot.map(|a| self.get_idx(a).annotation.clone());
@@ -2414,6 +2418,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             .iter()
                             .enumerate()
                             .map(|(i, value)| (value, i >= *other_method_values_start as usize)),
+                        calls,
                         class,
                         name,
                         direct_annotation.as_ref(),
@@ -3533,11 +3538,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Join the types of the values assigned to an attribute in the class body and in methods.
     /// Each value comes with whether it is assigned in a method that is not a constructor.
-    /// Returns the joined type with the first annotation and inherited status that the values
-    /// have.
+    /// `calls` are the calls of methods on the attribute (see
+    /// `ClassFieldDefinition::DefinedInMethod`). Returns the joined type with the first
+    /// annotation and inherited status that the values have.
     fn join_assigned_values<'v>(
         &self,
         values: impl Iterator<Item = (&'v ExprOrBinding, bool)>,
+        calls: &[ExprCall],
         class: &Class,
         name: &Name,
         direct_annotation: Option<&Annotation>,
@@ -3569,7 +3576,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 continue;
             }
-            let (value_ty, annotation, is_inherited) = self.analyze_class_field_value(
+            let (mut value_ty, annotation, is_inherited) = self.analyze_class_field_value(
                 value,
                 class,
                 name,
@@ -3578,6 +3585,71 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 range,
                 errors,
             );
+            // An empty container takes its element types from the calls on the attribute, as a
+            // local name's takes them from its first use and the calls after it (see
+            // `solve_binding_with_first_use_pinning`). Each call is evaluated once, on a fresh
+            // copy of the value's type, so its order does not matter, and a variable gets the
+            // join of the types that the calls give it. A variable that no call solves becomes
+            // `Any` when it is pinned.
+            let vars = value_ty.collect_maybe_placeholder_vars();
+            if !calls.is_empty() && vars.iter().any(|var| self.solver().var_is_partial(*var)) {
+                let mut solutions = vec![Vec::new(); vars.len()];
+                for call in calls {
+                    let Expr::Attribute(method) = &*call.func else {
+                        unreachable!("only calls of a method on the attribute are recorded")
+                    };
+                    let swallower = self.error_swallower();
+                    let (fresh, ..) = self.analyze_class_field_value(
+                        value,
+                        class,
+                        name,
+                        direct_annotation,
+                        true,
+                        range,
+                        &swallower,
+                    );
+                    let args: Vec<_> = call
+                        .arguments
+                        .args
+                        .iter()
+                        .map(CallArg::expr_maybe_starred)
+                        .collect();
+                    let keywords: Vec<_> = call
+                        .arguments
+                        .keywords
+                        .iter()
+                        .map(CallKeyword::new)
+                        .collect();
+                    self.without_tracing(|| {
+                        self.call_method_or_error(
+                            &fresh,
+                            &method.attr.id,
+                            call.range(),
+                            &args,
+                            &keywords,
+                            &swallower,
+                            None,
+                        )
+                    });
+                    for (solutions, var) in solutions
+                        .iter_mut()
+                        .zip(fresh.collect_maybe_placeholder_vars())
+                    {
+                        let mut solution = var.to_type(self.heap);
+                        self.expand_mut(&mut solution);
+                        if !self.solver().is_partial(&solution) {
+                            solutions.push(solution);
+                        }
+                    }
+                }
+                for (var, solutions) in vars.into_iter().zip(solutions) {
+                    if self.solver().var_is_partial(var) && !solutions.is_empty() {
+                        self.solver()
+                            .widen_first_use_answer(var, self.unions(solutions));
+                    }
+                }
+                self.expand_mut(&mut value_ty);
+            }
             // Promote each assigned value before unioning them, rather than promoting
             // the finished union. Promoting first means a literal can never be absorbed
             // by a wider member before promotion has had a chance to widen it, which
