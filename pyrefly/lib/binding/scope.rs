@@ -9687,7 +9687,7 @@ impl<'a> BindingsBuilder<'a> {
                 .iter()
                 .enumerate()
                 .filter(|(_, (name, ..))| self.scopes.has_only_own_writes(name))
-                .map(|(i, (name, phi, ..))| (name.clone(), *phi, i as i64))
+                .map(|(i, (name, phi, ..))| (name.clone(), *phi, Vec1::new(i as i64)))
                 .collect();
             if own_names.len() > 1 {
                 let correlated_paths = paths

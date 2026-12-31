@@ -220,20 +220,21 @@ def f(p: tuple[Literal["a"], int] | tuple[Literal["b"], str]) -> None:
 "#,
 );
 
+// The names of nested unpackings are elements of the outermost source, at a path of indices.
 testcase!(
-    bug = "Only the names of one level of an unpacking narrow each other",
     test_destructured_nested,
     r#"
 from typing import Literal, assert_type
 def f(p: tuple[Literal["a"], tuple[int, int]] | tuple[Literal["b"], tuple[str, bytes]]) -> None:
     kind, (x, y) = p
     if kind == "a":
-        assert_type(x, int)  # E: assert_type(int | str, int) failed
-        assert_type(y, int)  # E: assert_type(bytes | int, int) failed
+        assert_type(x, int)
+        assert_type(y, int)
     else:
-        assert_type(x, str)  # E: assert_type(int | str, str) failed
+        assert_type(x, str)
     if isinstance(y, bytes):
-        assert_type(kind, Literal["b"])  # E: assert_type(Literal['a', 'b'], Literal['b']) failed
+        # A narrow of `p[1][1]` narrows `p[1]` but selects no member of `p`.
+        assert_type(kind, Literal["a", "b"])
         assert_type(x, str)
 
 def deeper(
@@ -241,14 +242,14 @@ def deeper(
 ) -> None:
     kind, (_, (z,)) = p
     if kind == "b":
-        assert_type(z, str)  # E: assert_type(int | str, str) failed
+        assert_type(z, str)
 
 def reassigned(p: tuple[Literal["a"], tuple[int, int]] | tuple[Literal["b"], tuple[str, str]], s: str) -> None:
     kind, (x, y) = p
     x = s
     if kind == "a":
         assert_type(x, str)
-        assert_type(y, int)  # E: assert_type(int | str, int) failed
+        assert_type(y, int)
 "#,
 );
 

@@ -195,15 +195,15 @@ pub(crate) struct JoinBranchNarrow {
     pub(crate) op: NarrowOp,
 }
 
-/// A narrow of a name that an unpacking bound to the element `index` of the value `source`, which
-/// it bound together with another name. The other name's narrow, expressed as `op` on its element
+/// A narrow of a name that an unpacking bound to the element at `path` of the value `source`
+/// (see `Unpacking`), which it bound together with another name. The other name's narrow, expressed as `op` on its element
 /// of `source`, narrows a union of tuples to the members it allows, and the name to its element of
 /// those members. The narrow applies only where both names still hold the values they were bound
 /// to, and only to a union of tuples, whose elements are the values that unpacking it binds.
 #[derive(Clone, Debug)]
 pub(crate) struct UnpackedElementNarrow {
     pub(crate) source: Idx<Key>,
-    pub(crate) index: i64,
+    pub(crate) path: Vec1<i64>,
     pub(crate) op: Arc<NarrowOp>,
 }
 
@@ -298,9 +298,9 @@ impl DisplayWith<Module> for AtomicNarrowOp {
             }
             AtomicNarrowOp::UnpackedElement(narrow) => write!(
                 f,
-                "UnpackedElement({:?}, {}, {})",
+                "UnpackedElement({:?}, [{}], {})",
                 narrow.source,
-                narrow.index,
+                commas_iter(|| narrow.path.iter()),
                 narrow.op.display_with(ctx)
             ),
             AtomicNarrowOp::WalrusValue(value) => write!(f, "WalrusValue({value:?})"),
@@ -516,7 +516,7 @@ impl AtomicNarrowOp {
             Self::UnpackedElement(narrow) => {
                 Self::UnpackedElement(Box::new(UnpackedElementNarrow {
                     source: narrow.source,
-                    index: narrow.index,
+                    path: narrow.path.clone(),
                     op: Arc::new(narrow.op.negate()),
                 }))
             }

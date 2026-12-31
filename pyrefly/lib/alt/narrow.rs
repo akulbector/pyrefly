@@ -2012,25 +2012,28 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    /// The element of `ty` at `idx` if `ty` is a concrete tuple (or tuple subclass with concrete
-    /// elements), avoiding facet-chain and subscript synthesis for tuple-union narrowing.
-    pub(crate) fn concrete_tuple_element(&self, ty: &Type, idx: i64) -> Option<Type> {
-        let index_of = |elts: &[Type]| -> Option<Type> {
-            let pos = if idx >= 0 {
-                usize::try_from(idx).ok()?
-            } else {
-                elts.len().checked_sub(idx.unsigned_abs() as usize)?
+    /// The element of `ty` at `path`, indexing a concrete tuple (or tuple subclass with concrete
+    /// elements) at each step, avoiding facet-chain and subscript synthesis for tuple-union
+    /// narrowing.
+    pub(crate) fn concrete_tuple_element(&self, ty: &Type, path: &[i64]) -> Option<Type> {
+        path.iter().try_fold(ty.clone(), |ty, &idx| {
+            let index_of = |elts: &[Type]| -> Option<Type> {
+                let pos = if idx >= 0 {
+                    usize::try_from(idx).ok()?
+                } else {
+                    elts.len().checked_sub(idx.unsigned_abs() as usize)?
+                };
+                elts.get(pos).cloned()
             };
-            elts.get(pos).cloned()
-        };
-        match ty {
-            Type::Tuple(Tuple::Concrete(elts)) => index_of(elts),
-            Type::ClassType(cls) => match self.as_tuple(cls) {
-                Some(Tuple::Concrete(elts)) => index_of(&elts),
+            match &ty {
+                Type::Tuple(Tuple::Concrete(elts)) => index_of(elts),
+                Type::ClassType(cls) => match self.as_tuple(cls) {
+                    Some(Tuple::Concrete(elts)) => index_of(&elts),
+                    _ => None,
+                },
                 _ => None,
-            },
-            _ => None,
-        }
+            }
+        })
     }
 
     /// The members of `ty` if it is a union of tuples of fixed length, whose elements are the
@@ -2087,7 +2090,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let mut elements = Vec::new();
                 let mut all_concrete = true;
                 self.map_over_union(&narrowed_ty, |member| {
-                    if let Some(el) = self.concrete_tuple_element(member, narrow.index) {
+                    if let Some(el) = self.concrete_tuple_element(member, &narrow.path) {
                         elements.push(el);
                     } else {
                         all_concrete = false;
@@ -2098,7 +2101,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 } else {
                     self.get_facet_chain_type(
                         &TypeInfo::of_ty(narrowed_ty),
-                        &FacetChain::new(Vec1::new(FacetKind::Index(narrow.index))),
+                        &FacetChain::new(narrow.path.mapped_ref(|index| FacetKind::Index(*index))),
                         range,
                     )
                 };
@@ -2553,7 +2556,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     None => match base.type_at_facet(first_facet) {
                         Some(ty) => self.force_for_narrowing(ty, range, errors),
                         None => {
-                            if let Some(el) = self.concrete_tuple_element(base.ty(), *idx) {
+                            if let Some(el) = self.concrete_tuple_element(base.ty(), &[*idx]) {
                                 el
                             } else {
                                 let synthesized_slice = synthesize_int_slice(*idx);

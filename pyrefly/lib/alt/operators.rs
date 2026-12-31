@@ -680,12 +680,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         else {
             return f(lhs, rhs);
         };
-        // The element of `member` at `index`, limited to the operand's type `operand`. An element
+        // The element of `member` at `path`, limited to the operand's type `operand`. An element
         // that already fits `operand` stays as it is, since intersecting `date` with
         // `datetime | date` would give `datetime | date`.
-        let element = |member: &Type, index, operand: &Type| {
+        let element = |member: &Type, path: &[i64], operand: &Type| {
             let element = self
-                .concrete_tuple_element(member, index)
+                .concrete_tuple_element(member, path)
                 .unwrap_or_else(|| self.heap.mk_any_implicit());
             if self.is_subset_eq(&element, operand) {
                 element
@@ -696,8 +696,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let results = members
             .iter()
             .filter_map(|member| {
-                let left = element(member, operands.left, lhs);
-                let right = element(member, operands.right, rhs);
+                let left = element(member, &operands.left, lhs);
+                let right = element(member, &operands.right, rhs);
                 (!left.is_never() && !right.is_never()).then(|| f(&left, &right))
             })
             .collect::<Vec<_>>();

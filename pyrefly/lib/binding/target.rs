@@ -31,6 +31,7 @@ use ruff_text_size::TextRange;
 use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
+use vec1::Vec1;
 
 use crate::binding::binding::AnnotationStyle;
 use crate::binding::binding::AssignToAttribute;
@@ -162,13 +163,15 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Each unpacking level binds its source once. Its children, including nested
     /// unpackings, use positions in that binding rather than copies of the source.
+    /// Returns the names that it records as the elements of its source, with their paths (see
+    /// `Unpacking`), so that an enclosing unpacking records them too.
     fn bind_unpacking<'t>(
         &mut self,
         elts: impl ExactSizeIterator<Item = Target<'t>>,
         range: TextRange,
         has_star: bool,
         mut store: Store,
-    ) {
+    ) -> Vec<(Name, Idx<Key>, Vec1<i64>)> {
         let may_be_tuple_union = !matches!(
             &store,
             Store::Plain(expr)
@@ -220,7 +223,7 @@ impl<'a> BindingsBuilder<'a> {
             } else {
                 None
             };
-            self.bind_target(
+            let nested = self.bind_target(
                 target,
                 Store::Binding(&|annotation| {
                     Binding::UnpackedValue(Box::new(UnpackedValue {
@@ -237,16 +240,30 @@ impl<'a> BindingsBuilder<'a> {
                 && self.scopes.has_only_own_writes(&name)
                 && let Some(idx) = self.promised_idx(&Key::Definition(identifier))
             {
-                names.push((name, idx, index));
+                names.push((name, idx, Vec1::new(index)));
+            }
+            // The elements of a nested unpacking's source are elements of this source too.
+            if may_be_tuple_union && let Some(index) = index {
+                for (name, idx, path) in nested {
+                    let mut nested_path = Vec1::new(index);
+                    nested_path.extend(path);
+                    names.push((name, idx, nested_path));
+                }
             }
         }
         if names.len() > 1 {
             let unpacking = Arc::new(Unpacking {
                 source: UnpackingSource::Key(unpack_idx),
-                names,
+                names: names.clone(),
             });
+            // A name of a nested unpacking keeps the record of the innermost one, which was made
+            // first. A narrow of an element narrows only the tuple that holds it, so it selects
+            // members of the innermost source but not of an enclosing one. The enclosing record
+            // still lets its other names narrow the nested ones.
             for (_, idx, _) in &unpacking.names {
-                self.unpackings.insert(*idx, unpacking.clone());
+                self.unpackings
+                    .entry(*idx)
+                    .or_insert_with(|| unpacking.clone());
             }
         }
         let expect = if has_star {
@@ -258,6 +275,7 @@ impl<'a> BindingsBuilder<'a> {
             KeyExpect::UnpackedLength(range),
             BindingExpect::UnpackedLength(unpack_idx, range, expect),
         );
+        names
     }
 
     /// Record the write `idx` to an attribute or item of a name, which narrows the name to it, if
@@ -415,20 +433,27 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Bind one target. Only attribute and subscript leaves need their own AST
     /// in the binding; borrow the other leaves even when the parent is retained.
-    fn bind_target(&mut self, mut target: Target, mut store: Store) {
+    /// Returns what `bind_unpacking` returns for an unpacking, and nothing for other targets.
+    fn bind_target(
+        &mut self,
+        mut target: Target,
+        mut store: Store,
+    ) -> Vec<(Name, Idx<Key>, Vec1<i64>)> {
         match target {
             Target::Owned(expr @ (Expr::Attribute(_) | Expr::Subscript(_))) => {
                 self.bind_facet_store(FacetStore::Regular(expr, store), None);
+                Vec::new()
             }
             Target::Borrowed(expr @ (Expr::Attribute(_) | Expr::Subscript(_))) => {
                 self.bind_facet_store(FacetStore::Regular(expr.clone(), store), None);
+                Vec::new()
             }
             Target::Owned(
                 Expr::Tuple(ExprTuple { elts, range, .. })
                 | Expr::List(ExprList { elts, range, .. }),
             ) => {
                 let has_star = elts.iter().any(Expr::is_starred_expr);
-                self.bind_unpacking(elts.into_iter().map(Target::Owned), range, has_star, store);
+                self.bind_unpacking(elts.into_iter().map(Target::Owned), range, has_star, store)
             }
             Target::Borrowed(
                 Expr::Tuple(ExprTuple { elts, range, .. })
@@ -440,7 +465,7 @@ impl<'a> BindingsBuilder<'a> {
                     *range,
                     has_star,
                     store,
-                );
+                )
             }
             Target::Owned(Expr::Starred(x)) => self.bind_target(Target::Owned(*x.value), store),
             Target::Borrowed(Expr::Starred(x)) => {
@@ -453,14 +478,15 @@ impl<'a> BindingsBuilder<'a> {
                 };
                 if let Expr::Name(name) = expr {
                     self.bind_target_name(name, store);
-                    return;
+                } else {
+                    // The parser reports invalid targets. Still resolve their names and the RHS,
+                    // using a distinct key in case the target itself needs an anonymous binding.
+                    let mut user = self.declare_current_idx(Key::InvalidTarget(expr.range()));
+                    self.ensure_store(&mut store, user.usage());
+                    self.ensure_expr(expr, &mut Usage::Unchecked);
+                    self.insert_binding_current(user, store.into_binding(None));
                 }
-                // The parser reports invalid targets. Still resolve their names and the RHS,
-                // using a distinct key in case the target itself needs an anonymous binding.
-                let mut user = self.declare_current_idx(Key::InvalidTarget(expr.range()));
-                self.ensure_store(&mut store, user.usage());
-                self.ensure_expr(expr, &mut Usage::Unchecked);
-                self.insert_binding_current(user, store.into_binding(None));
+                Vec::new()
             }
         }
     }

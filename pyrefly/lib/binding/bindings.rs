@@ -84,6 +84,7 @@ use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 use thin_vec::ThinVec;
+use vec1::Vec1;
 
 use crate::binding::binding::AnnotationTarget;
 use crate::binding::binding::Binding;
@@ -728,23 +729,25 @@ pub(crate) struct PendingCorrelation {
 
 /// The names that an unpacking binds to elements at known positions of its value, or the names
 /// whose phis at a merge are the elements of the union of tuples of their values on each path
-/// (see `Binding::Correlation`). Every recorded name has `has_only_own_writes`.
+/// (see `Binding::Correlation`). Every recorded name has `has_only_own_writes`. The path of an
+/// element is its index in the value, followed by its indices in the nested unpackings that bound
+/// it, as `1, 0` for `x` in `kind, (x, y) = p`.
 #[derive(Debug)]
 pub(crate) struct Unpacking {
     /// The unpacked value.
     pub(crate) source: UnpackingSource,
     /// Each name, the key of its value (or, for a name that a merge's paths only narrow, of its
-    /// narrow), and the index of its element.
-    pub(crate) names: Vec<(Name, Idx<Key>, i64)>,
+    /// narrow), and the path of its element.
+    pub(crate) names: Vec<(Name, Idx<Key>, Vec1<i64>)>,
 }
 
-/// Two names that an operation reads, whose values are the elements `left` and `right` of the value
-/// `source` of an `Unpacking` (see `Bindings::correlated_operands`).
-#[derive(Clone, Copy, Debug)]
+/// Two names that an operation reads, whose values are the elements at the paths `left` and
+/// `right` of the value `source` of an `Unpacking` (see `Bindings::correlated_operands`).
+#[derive(Clone, Debug)]
 pub(crate) struct CorrelatedOperands {
     pub(crate) source: Idx<Key>,
-    pub(crate) left: i64,
-    pub(crate) right: i64,
+    pub(crate) left: Vec1<i64>,
+    pub(crate) right: Vec1<i64>,
 }
 
 pub(crate) struct BindingsBuilder<'a> {
@@ -4644,14 +4647,15 @@ impl<'a> BindingsBuilder<'a> {
             if op.is_placeholder() {
                 continue;
             }
-            let Some((idx, unpacking, index)) = self.unpacked_element(name) else {
+            let Some((idx, unpacking, path)) = self.unpacked_element(name) else {
                 continue;
             };
-            matches.push((name.clone(), idx, Arc::clone(unpacking), index, op, *range));
+            let path = path.clone();
+            matches.push((name.clone(), idx, Arc::clone(unpacking), path, op, *range));
         }
-        for (name, idx, unpacking, index, op, range) in matches {
+        for (name, idx, unpacking, path, op, range) in matches {
             let mut active_siblings = Vec::new();
-            for (other, other_idx, other_index) in &unpacking.names {
+            for (other, other_idx, other_path) in &unpacking.names {
                 if *other_idx == idx || done.is_some_and(|done| done.contains(other)) {
                     continue;
                 }
@@ -4663,20 +4667,23 @@ impl<'a> BindingsBuilder<'a> {
                             || cur_idx == FlowIdx::Key(*other_idx)
                     })
                 {
-                    active_siblings.push((other, *other_index));
+                    active_siblings.push((other, other_path));
                 }
             }
             if active_siblings.is_empty() {
                 continue;
             }
             let source = self.resolve_unpacking_source(unpacking.source);
-            let op = Arc::new(op.for_subject(
-                &NarrowingSubject::Name(name).with_facet(UnresolvedFacetKind::Index(index)),
-            ));
-            for (other, other_index) in active_siblings {
+            let subject = path
+                .iter()
+                .fold(NarrowingSubject::Name(name), |subject, index| {
+                    subject.with_facet(UnresolvedFacetKind::Index(*index))
+                });
+            let op = Arc::new(op.for_subject(&subject));
+            for (other, other_path) in active_siblings {
                 let narrow = UnpackedElementNarrow {
                     source,
-                    index: other_index,
+                    path: other_path.clone(),
                     op: Arc::clone(&op),
                 };
                 narrows.push((
@@ -4690,11 +4697,11 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// The current value of `name`, or else its current narrow, if an `Unpacking` holds it, with
-    /// that unpacking and the index of its element there. A merge whose paths only narrow a name
+    /// that unpacking and the path of its element there. A merge whose paths only narrow a name
     /// holds its narrow, which the merge made, and a later narrow of the name replaces it. Names
     /// that a call can write through `global` or `nonlocal` are excluded when building each
     /// `Unpacking`.
-    fn unpacked_element(&self, name: &Name) -> Option<(Idx<Key>, &Arc<Unpacking>, i64)> {
+    fn unpacked_element(&self, name: &Name) -> Option<(Idx<Key>, &Arc<Unpacking>, &Vec1<i64>)> {
         let (val_idx, cur_idx) = self.scopes.current_flow_indices(name)?;
         let (idx, unpacking) = [val_idx, Some(cur_idx)]
             .into_iter()
@@ -4703,12 +4710,12 @@ impl<'a> BindingsBuilder<'a> {
                 // The rest of the loop may assign the name.
                 FlowIdx::LoopHead(_) => None,
             })?;
-        let (_, _, index) = unpacking
+        let (_, _, path) = unpacking
             .names
             .iter()
             .find(|(_, value, _)| *value == idx)
             .expect("an unpacking is recorded by the values of its names");
-        Some((idx, unpacking, *index))
+        Some((idx, unpacking, path))
     }
 
     /// Record each pair of operands of `x`, a binary operation or a comparison, that are two
@@ -4725,16 +4732,17 @@ impl<'a> BindingsBuilder<'a> {
         };
         for right in rights {
             if let (Expr::Name(left), Expr::Name(right)) = (left, right)
-                && let Some((_, unpacking, left_index)) = self.unpacked_element(&left.id)
-                && let Some((_, other, right_index)) = self.unpacked_element(&right.id)
+                && let Some((_, unpacking, left_path)) = self.unpacked_element(&left.id)
+                && let Some((_, other, right_path)) = self.unpacked_element(&right.id)
                 && Arc::ptr_eq(unpacking, other)
             {
-                let source = unpacking.source;
+                let (source, left_path, right_path) =
+                    (unpacking.source, left_path.clone(), right_path.clone());
                 let source = self.resolve_unpacking_source(source);
                 let operands = CorrelatedOperands {
                     source,
-                    left: left_index,
-                    right: right_index,
+                    left: left_path,
+                    right: right_path,
                 };
                 self.correlated_operands
                     .insert(left.range.cover(right.range), operands);
