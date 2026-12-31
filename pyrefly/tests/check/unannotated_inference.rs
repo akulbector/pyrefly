@@ -57,6 +57,41 @@ assert_type(Counter().count, int)
 );
 
 testcase!(
+    test_attribute_empty_container_from_method_calls,
+    r#"
+from typing import Any, assert_type
+class Bag:
+    def __init__(self):
+        self.items = []
+        self.seen = set()
+        self.unused = []
+    def add(self, v: int, name: str):
+        self.items.append(v)
+        self.seen.add(name)
+        len(self.unused)
+assert_type(Bag().items, list[int])
+assert_type(Bag().seen, set[str])
+assert_type(Bag().unused, list[Any])
+"#,
+);
+
+testcase!(
+    test_attribute_empty_container_from_several_calls,
+    r#"
+from typing import assert_type
+class Bag:
+    def __init__(self):
+        self.items = []
+        self.items.append(0)
+    def add_name(self, name: str):
+        self.items.append(name)
+    def add_bytes(self, b: bytes):
+        self.items.insert(0, b)
+assert_type(Bag().items, list[int | str | bytes])
+"#,
+);
+
+testcase!(
     test_call_site_return_type,
     r#"
 from typing import assert_type
