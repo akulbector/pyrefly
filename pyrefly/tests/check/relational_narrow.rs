@@ -287,7 +287,6 @@ def overlapping_and_literal_checks(
 // An isinstance test joins clauses as a value test does. Its class expression may name another
 // class at another test of the same text, so only the test itself is the same test.
 testcase!(
-    bug = "Clauses hold only value tests, so isinstance tests relate nothing",
     test_relation_isinstance,
     r#"
 from typing import assert_type
@@ -296,14 +295,14 @@ def pair(x: int | str, y: int | str) -> None:
     if isinstance(x, int) and isinstance(y, int):
         return
     if isinstance(x, int):
-        assert_type(y, str)  # E: assert_type(int | str, str) failed
+        assert_type(y, str)
     else:
         assert_type(y, int | str)
 
 def mixed(x: int | str, y: int | None) -> None:
     if isinstance(x, int) or y is not None:
         if not isinstance(x, int):
-            assert_type(y, int)  # E: assert_type(int | None, int) failed
+            assert_type(y, int)
 
 def rebound_class(x: int | str, y: int | str, flag: bool) -> None:
     int_ = int

@@ -951,22 +951,35 @@ impl NarrowOps {
 const MAX_CLAUSE_TESTS: usize = 4;
 const MAX_CLAUSES: usize = 8;
 
-/// A value test (see `AtomicNarrowOp::value_test_key`) of a name in a clause.
+/// What two tests of a name in clauses share exactly when they are the same test.
+#[derive(PartialEq, Eq, Hash)]
+enum ClauseTestKey<'a> {
+    /// A value test (see `AtomicNarrowOp::value_test_key`).
+    Value(
+        Discriminant<AtomicNarrowOp>,
+        Option<CmpOp>,
+        Option<ComparableExpr<'a>>,
+    ),
+    /// A call of `isinstance` or its negation, with the range of the call. The same text can name
+    /// another class at another test, so only the test itself is the same test.
+    Instance(Discriminant<AtomicNarrowOp>, TextRange),
+}
+
+/// A test of a name in a clause: a value test or a call of `isinstance`.
 #[derive(Clone, Debug)]
 struct ClauseTest {
     name: Name,
     op: AtomicNarrowOp,
-    /// Precomputed hash of `(name, op.value_test_key())` so non-matching tests reject in one
+    /// Precomputed hash of `(name, ClauseTest::key(&op))` so non-matching tests reject in one
     /// comparison without rebuilding `ComparableExpr` keys.
     hash: u64,
 }
 
 impl ClauseTest {
     fn new(name: Name, op: AtomicNarrowOp) -> Option<Self> {
-        let key = op.value_test_key()?;
         let mut hasher = DefaultHasher::new();
         name.hash(&mut hasher);
-        key.hash(&mut hasher);
+        Self::key(&op)?.hash(&mut hasher);
         Some(Self {
             name,
             op,
@@ -974,12 +987,30 @@ impl ClauseTest {
         })
     }
 
+    /// The key of `op` if a clause can hold it.
+    fn key(op: &AtomicNarrowOp) -> Option<ClauseTestKey<'_>> {
+        match op {
+            // The solver resolves the callee. If `isinstance` is not the builtin, the call narrows
+            // nothing unless it is a narrowing function, which also decides whether it passes.
+            // Other calls are left out to bound the cost of resolving them for implied narrows.
+            AtomicNarrowOp::Call(call) | AtomicNarrowOp::NotCall(call) if matches!(&*call.func, Expr::Name(func) if func.id == "isinstance") => {
+                Some(ClauseTestKey::Instance(mem::discriminant(op), call.range()))
+            }
+            _ => {
+                let (kind, cmp, expr) = op.value_test_key()?;
+                Some(ClauseTestKey::Value(kind, cmp, expr))
+            }
+        }
+    }
+
     fn is_same_test(&self, other: &Self) -> bool {
-        self.hash == other.hash && self.name == other.name && self.op.is_same_value_test(&other.op)
+        self.hash == other.hash
+            && self.name == other.name
+            && Self::key(&self.op) == Self::key(&other.op)
     }
 }
 
-/// A disjunction of value tests of distinct names: at least one of the tests passes for the current
+/// A disjunction of tests of distinct names: at least one of the tests passes for the current
 /// value of its name.
 #[derive(Debug)]
 pub(crate) struct Clause {
@@ -1035,7 +1066,7 @@ pub(crate) struct TestClauses {
 
 impl TestClauses {
     /// The clauses of a single test whose narrows are `ops`: one for each name that the test
-    /// narrows by a value test.
+    /// narrows by a test that a clause can hold.
     pub(crate) fn from_narrows(ops: &NarrowOps) -> Self {
         let mut if_true = Vec::new();
         let mut if_false = Vec::new();
