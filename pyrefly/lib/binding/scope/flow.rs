@@ -26,6 +26,7 @@ use starlark_map::small_set::SmallSet;
 
 use crate::binding::binding::Key;
 use crate::binding::bindings::InitializationStatus;
+use crate::binding::bindings::UnsetNodeId;
 use crate::binding::narrow::Clauses;
 use crate::binding::scope::FactTable;
 use crate::binding::scope::FlowInfo;
@@ -166,6 +167,11 @@ pub(super) struct PathFacts {
     pub(super) instance_attribute_initialization: SmallMap<Name, InitializationStatus>,
     /// Initialization and value facts guarded by a test of another name.
     pub(super) guarded_initializations: GuardedFacts,
+    /// The names that tests in a loop assumed set on the path, each with the unset nodes whose keys
+    /// check the assumptions (see `BindingsBuilder::assume_loop_flags`). A read of such a name
+    /// that the flow finds possibly unset finds it unset only where one of those keys is not
+    /// `Never`.
+    pub(super) loop_flag_assumptions: SmallMap<NameId, Vec<UnsetNodeId>>,
     /// Whether control flow has terminated on this path.
     ///
     /// We continue to analyze the rest of the code after a path terminates, but we don't include

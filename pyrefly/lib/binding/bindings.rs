@@ -4593,6 +4593,7 @@ impl<'a> BindingsBuilder<'a> {
         narrow_ops: &NarrowOps,
         use_location: NarrowUseLocation,
     ) {
+        self.assume_loop_flags(narrow_ops);
         let guarded = self.scopes.apply_guarded_initializations(narrow_ops);
         let mut ops = Cow::Borrowed(narrow_ops);
         for (name, (op, range)) in guarded.0 {

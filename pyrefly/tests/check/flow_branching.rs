@@ -1187,9 +1187,10 @@ def before_while(a: bool, b: bool):
 // loop writes the flag where the name may be unset, a nested function writes the flag, or the
 // flag's value entering the loop may pass the test.
 testcase!(
-    bug = "A flag cleared where a loop sets a name does not guard the name on later passes",
     test_guarded_initialization_loop_flag,
     r#"
+from typing import Literal
+
 def cleared(xs: list[int]):
     first = True
     for x in xs:
@@ -1197,14 +1198,14 @@ def cleared(xs: list[int]):
             prev = x
             first = False
         else:
-            print(prev + x)  # E: `prev` may be uninitialized
+            print(prev + x)
 
 def cleared_while(xs: list[int]):
     first = True
     i = 0
     while i < len(xs):
         if not first:
-            print(prev)  # E: `prev` may be uninitialized
+            print(prev)
         prev = xs[i]
         first = False
         i += 1
@@ -1253,6 +1254,23 @@ def cleared_elsewhere(xs: list[int]):
         if not first:
             print(prev)  # E: `prev` may be uninitialized
         prev = x
+
+# The `break` leaves the loop before `size` is set, with the value at the loop's head.
+def break_before_set(stop: bool, done: bool, n: int):
+    while not stop and not done:
+        if n == 2:
+            break
+        size = 1
+
+# The branches cover every value of `mode`, so `found` is set after them.
+def every_mode(xs: list[int], mode: Literal["a", "b"]):
+    for x in xs:
+        if mode == "a":
+            found = x > 0
+        elif mode == "b":
+            found = x < 0
+        if found:
+            print(found)
 "#,
 );
 

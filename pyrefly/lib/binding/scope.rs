@@ -114,6 +114,7 @@ use crate::binding::function::SelfAssignments;
 use crate::binding::narrow::AtomicNarrowOp;
 use crate::binding::narrow::Clauses;
 use crate::binding::narrow::ConditionalValue;
+use crate::binding::narrow::NarrowOp;
 use crate::binding::narrow::NarrowOps;
 use crate::binding::narrow::TestClauses;
 use crate::binding::raises::Op;
@@ -1996,7 +1997,37 @@ struct Loop {
     /// The number of the scope's `with` bodies open when the loop started. A `break` or a
     /// `continue` leaves the ones opened since.
     with_depth: usize,
+    /// The names that the path entering the loop left unset, that the loop binds and does not
+    /// delete, if there are at most `MAX_LOOP_FLAG_NAMES` of them. A test in the loop can show that
+    /// one of them is set (see `BindingsBuilder::assume_loop_flags`).
+    flag_names: Vec<NameId>,
+    /// The values that the names the loop mentions enter it with, where they are keys, if
+    /// `flag_names` is not empty.
+    entering_values: SmallMap<NameId, Idx<Key>>,
+    /// Each name that the loop writes, with a name of `flag_names` that may be unset where it does.
+    flag_writes: SmallSet<(NameId, NameId)>,
+    /// The assumptions that tests in the loop made about `flag_names`, which the end of the loop
+    /// checks.
+    flag_assumptions: Vec<FlagAssumption>,
 }
+
+/// The assumption that a name the path entering a loop left unset is set wherever a test of a
+/// guard holds in the loop (see `BindingsBuilder::assume_loop_flags`).
+#[derive(Clone, Debug)]
+struct FlagAssumption {
+    /// The `Key::LoopFlag` that decides whether the name may be unset where the test holds.
+    key: Idx<Key>,
+    guard: NameId,
+    name: NameId,
+    /// The guard's value entering the loop.
+    entering: Idx<Key>,
+    test: NarrowOp,
+    range: TextRange,
+}
+
+/// The most names for which a loop tracks the writes in it (see `Loop::flag_names`), which bounds
+/// the cost of each write.
+const MAX_LOOP_FLAG_NAMES: usize = 8;
 
 impl Loop {
     /// The position in `head_entries` of the entry of the name `id`, if the loop's head has one.
@@ -2493,6 +2524,7 @@ struct FinallyExits {
 fn forget_facts_about_deleted(facts: &mut PathFacts, name: &Name, id: NameId) {
     facts.clauses.invalidate(name);
     facts.guarded_initializations.delete(id);
+    facts.loop_flag_assumptions.shift_remove(&id);
 }
 
 /// How many flows had left the innermost loop and the innermost `try` statement with a `finally`
@@ -3057,6 +3089,7 @@ impl Scope {
         // An active fact stays true because its name is initialized on this path.
         let id = self.flow.intern(name);
         self.flow.facts.guarded_initializations.write_guard(id);
+        self.record_loop_write(id);
         // An assignment replaces the entire entry except for the loop prior.
         let mut value = FlowInfo::new_value(idx, style);
         let previous = self.flow_info_of(id).and_then(|prior| {
@@ -3112,7 +3145,24 @@ impl Scope {
         let name = self.flow.name(id).clone();
         self.flow.facts.clauses.invalidate(&name);
         self.flow.facts.guarded_initializations.write_guard(id);
+        self.record_loop_write(id);
         self.flow.write(id, Some(info));
+    }
+
+    /// Record, in each open loop, a write of the name `id` where a name of the loop's
+    /// `flag_names` may be unset.
+    fn record_loop_write(&mut self, id: NameId) {
+        for i in 0..self.loops.len() {
+            for j in 0..self.loops[i].flag_names.len() {
+                let name = self.loops[i].flag_names[j];
+                if self
+                    .flow_info_of(name)
+                    .is_none_or(|info| info.initialized() != InitializationStatus::Initialized)
+                {
+                    self.loops[i].flag_writes.insert((id, name));
+                }
+            }
+        }
     }
 }
 
@@ -7010,21 +7060,37 @@ impl Scopes {
                     && let Some(flow_info) = scope.flow_info(name)
                 {
                     let guarded = &scope.flow.facts.guarded_initializations;
-                    let initialized = if flow_barrier == FlowBarrier::AllowFlowUnchecked
-                        || (guarded.has_active()
-                            && scope.flow.id(name).is_some_and(|id| guarded.is_active(id)))
-                    {
-                        // Just assume the name is initialized without checking.
-                        InitializationStatus::Initialized
-                    } else {
-                        match flow_info.class_read {
-                            ClassRead::Unchecked => flow_info.initialized(),
-                            ClassRead::Resolved => InitializationStatus::Initialized,
-                            ClassRead::UnlessDeleted(node) => {
-                                InitializationStatus::Deferred(vec![node])
+                    let initialized =
+                        if flow_barrier == FlowBarrier::AllowFlowUnchecked
+                            || (guarded.has_active()
+                                && scope.flow.id(name).is_some_and(|id| guarded.is_active(id)))
+                        {
+                            // Just assume the name is initialized without checking.
+                            InitializationStatus::Initialized
+                        } else {
+                            match flow_info.class_read {
+                                ClassRead::Unchecked => {
+                                    let initialized = flow_info.initialized();
+                                    // A `Deferred` status is decided at solve time already, and
+                                    // the assumption cannot make it more precise.
+                                    match scope.flow.id(name).and_then(|id| {
+                                        scope.flow.facts.loop_flag_assumptions.get(&id)
+                                    }) {
+                                        Some(nodes)
+                                            if initialized
+                                                == InitializationStatus::PossiblyUninitialized =>
+                                        {
+                                            InitializationStatus::Deferred(nodes.clone())
+                                        }
+                                        _ => initialized,
+                                    }
+                                }
+                                ClassRead::Resolved => InitializationStatus::Initialized,
+                                ClassRead::UnlessDeleted(node) => {
+                                    InitializationStatus::Deferred(vec![node])
+                                }
                             }
-                        }
-                    };
+                        };
                     // Because class body scopes are dynamic, if we're in a non-stub file
                     // and we know that the name is definitely not initialized, we should skip it.
                     if is_class && initialized == InitializationStatus::Uninitialized {
@@ -9243,12 +9309,23 @@ impl<'a> BindingsBuilder<'a> {
             flows.clear();
         }
         let mut guarded_initializations = GuardedFacts::default();
+        // A name is assumed set after the merge if every path assumed it, and the merge finds it
+        // unset where the assumption of any path fails.
+        let mut loop_flag_assumptions = SmallMap::new();
         if !merge_style.is_loop()
             && let Some((first, rest)) = flows.split_first_mut()
         {
             guarded_initializations = mem::take(&mut first.delta.facts.guarded_initializations);
+            loop_flag_assumptions = mem::take(&mut first.delta.facts.loop_flag_assumptions);
             for path in rest {
                 guarded_initializations.intersect(&path.delta.facts.guarded_initializations);
+                let other = &path.delta.facts.loop_flag_assumptions;
+                loop_flag_assumptions.retain(|id, nodes: &mut Vec<UnsetNodeId>| {
+                    other.get(id).is_some_and(|more| {
+                        nodes.extend(more);
+                        true
+                    })
+                });
             }
         }
         // For a regular loop, we merge the base so there's one extra branch being merged.
@@ -9375,6 +9452,7 @@ impl<'a> BindingsBuilder<'a> {
             clauses,
             instance_attribute_initialization,
             guarded_initializations,
+            loop_flag_assumptions,
             has_terminated,
             terminated_by_raise,
             is_definitely_unreachable: all_are_unreachable,
@@ -9913,6 +9991,98 @@ impl<'a> BindingsBuilder<'a> {
         );
     }
 
+    /// Where `narrow_ops` hold in the innermost loop, count a name of the loop's `flag_names` as
+    /// set if a test of a guard among them fails for the guard's value entering the loop, and the
+    /// loop writes the guard only where the name is set. At the loop's head, the name is then set
+    /// wherever the test holds for the guard: on the first pass because the test fails, and on
+    /// each later pass because a pass that leaves the name unset leaves the guard alone, and the
+    /// test is about the guard's value. The path records the assumption as an unset node, and a
+    /// read on the path finds the name unset only where the node's key is not `Never`. The end of
+    /// the loop binds the key to the test of the entering value, or to a value that is not
+    /// `Never` if the loop writes the guard where the name may be unset (see `bind_loop_flags`).
+    /// Only tests that guarded initializations use, which depend on nothing but the guard's
+    /// value, and guards that nothing outside the scope writes, are used.
+    pub(crate) fn assume_loop_flags(&mut self, narrow_ops: &NarrowOps) {
+        let scope = self.scopes.current();
+        let Some(innermost) = scope.loops.last() else {
+            return;
+        };
+        if innermost.flag_names.is_empty() {
+            return;
+        }
+        let mut assumed = Vec::new();
+        for (guard, (test, range)) in &narrow_ops.0 {
+            if let NarrowOp::Atomic(None, atomic) = test
+                && atomic.value_test_key().is_some()
+                && !innermost.header_targets.contains(guard)
+                && self.scopes.has_only_own_writes(guard)
+                && let Some(guard_id) = scope.flow.id(Hashed::new(guard))
+                && let Some(&entering) = innermost.entering_values.get(&guard_id)
+            {
+                for &name in &innermost.flag_names {
+                    if name != guard_id
+                        && scope.flow_info_of(name).is_some_and(|info| {
+                            info.initialized() == InitializationStatus::PossiblyUninitialized
+                        })
+                    {
+                        assumed.push((guard_id, name, entering, test.clone(), *range));
+                    }
+                }
+            }
+        }
+        for (guard, name, entering, test, range) in assumed {
+            let scope = self.scopes.current();
+            let n = scope
+                .loops
+                .last()
+                .expect("the loop is open")
+                .flag_assumptions
+                .len() as u32;
+            let key_name = scope.flow.name(name).clone();
+            let key = self.idx_for_promise(Key::LoopFlag(Box::new((key_name, range, n))));
+            let node = self.scopes.unset_nodes.push_start(vec![key]);
+            let scope = self.scopes.current_mut();
+            scope
+                .loops
+                .last_mut()
+                .expect("the loop is open")
+                .flag_assumptions
+                .push(FlagAssumption {
+                    key,
+                    guard,
+                    name,
+                    entering,
+                    test,
+                    range,
+                });
+            scope
+                .flow
+                .facts
+                .loop_flag_assumptions
+                .insert(name, vec![node]);
+        }
+    }
+
+    /// Bind the keys of the assumptions that tests in the loop `closing` made about its
+    /// `flag_names` (see `assume_loop_flags`).
+    fn bind_loop_flags(&mut self, closing: &Loop) {
+        for assumption in &closing.flag_assumptions {
+            let binding = if closing
+                .flag_writes
+                .contains(&(assumption.guard, assumption.name))
+            {
+                Binding::None
+            } else {
+                Binding::Narrow(
+                    assumption.entering,
+                    Box::new(assumption.test.clone()),
+                    NarrowUseLocation::Span(assumption.range),
+                )
+            };
+            self.insert_binding_idx(assumption.key, binding);
+        }
+    }
+
     /// Set up a loop: open it at the current point of the flow, which becomes the flow entering
     /// it, and give the names the loop mentions their entries at its head, with their phi keys.
     /// Every other name reads its head entry through the loop (see `Scope::seen`) and gets its
@@ -10010,6 +10180,29 @@ impl<'a> BindingsBuilder<'a> {
                 (name, (self.scopes.unset_nodes.push_start(vec![key]), key))
             })
             .collect();
+        let scope = self.scopes.current();
+        let mut flag_names: Vec<NameId> = unset_entering
+            .iter()
+            .filter(|(id, bound)| *bound && !names.deleted.contains(scope.flow.name(*id)))
+            .map(|(id, _)| *id)
+            .collect();
+        if flag_names.len() > MAX_LOOP_FLAG_NAMES {
+            flag_names.clear();
+        }
+        let entering_values = if flag_names.is_empty() {
+            SmallMap::new()
+        } else {
+            entering
+                .iter()
+                .filter_map(|(id, info)| match info.value {
+                    Some(FlowValue {
+                        idx: FlowIdx::Key(value),
+                        ..
+                    }) => Some((*id, value)),
+                    _ => None,
+                })
+                .collect()
+        };
         let scope = self.scopes.current_mut();
         let mark = scope.flow.mark();
         let first_raise_point = scope.flow.raise_point_count();
@@ -10040,6 +10233,10 @@ impl<'a> BindingsBuilder<'a> {
             raise_regions_depth: scope.raise_regions.len(),
             head_values: SmallMap::new(),
             with_depth: scope.with_blocks.len(),
+            flag_names,
+            entering_values,
+            flag_writes: SmallSet::new(),
+            flag_assumptions: Vec::new(),
         });
         scope.set_loop_floor();
         let mut phis = SmallSet::new();
@@ -10196,6 +10393,7 @@ impl<'a> BindingsBuilder<'a> {
         self.scopes.record_retest();
         let loop_raises = self.scopes.terminated_by_raise();
         let mut finished = self.scopes.finish_loop();
+        self.bind_loop_flags(&finished);
         finished.body_end = orelse
             .first()
             .map_or(range.end(), |stmt| stmt.range().start());

@@ -1033,6 +1033,10 @@ pub(crate) enum Key {
     /// name and go on to the loop's next iteration. Solves to `Never` only if every such path
     /// ends in a statement of type `Never`.
     LoopDeletion(Box<(Name, TextRange)>),
+    /// Whether this name may be unset where the test at this range holds in a loop, as the
+    /// test's `n`th assumption in the loop (see `Loop::flag_assumptions`). Solves to `Never` only
+    /// if it is set there.
+    LoopFlag(Box<(Name, TextRange, u32)>),
     /// One syntactic exception-class expression from an `except` clause. A clause
     /// listing a tuple of classes has one of these per element.
     ExceptionClass(TextRange),
@@ -1090,6 +1094,7 @@ impl Ranged for Key {
             Self::Gated(x) => x.2,
             Self::FlowTermination(r) => *r,
             Self::LoopDeletion(x) => x.1,
+            Self::LoopFlag(x) => x.1,
             Self::ExceptionClass(r) => *r,
             Self::BranchTest(r) => *r,
             Self::BranchEnd(r) | Self::FunctoolsWrapperMutation(r) => *r,
@@ -1183,6 +1188,9 @@ impl DisplayWith<Module> for Key {
             Self::FlowTermination(r) => write!(f, "Key::FlowTermination({})", ctx.display(r)),
             Self::LoopDeletion(x) => {
                 write!(f, "Key::LoopDeletion({} {})", x.0, ctx.display(&x.1))
+            }
+            Self::LoopFlag(x) => {
+                write!(f, "Key::LoopFlag({} {} {})", x.0, ctx.display(&x.1), x.2)
             }
             Self::ExceptionClass(r) => write!(f, "Key::ExceptionClass({})", ctx.display(r)),
             Self::BranchTest(r) => write!(f, "Key::BranchTest({})", ctx.display(r)),
