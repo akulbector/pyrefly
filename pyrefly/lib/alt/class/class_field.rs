@@ -3587,14 +3587,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             );
             // An empty container takes its element types from the calls on the attribute, as a
             // local name's takes them from its first use and the calls after it (see
-            // `solve_binding_with_first_use_pinning`). Each call is evaluated once, on a fresh
-            // copy of the value's type, so its order does not matter, and a variable gets the
-            // join of the types that the calls give it. A variable that no call solves becomes
+            // `solve_binding_with_first_use_pinning`). Each call is evaluated on a fresh copy of
+            // the value's type, so its order does not matter. A variable is solved only if every
+            // call that solves it gives it the same type, with literals promoted and no union in
+            // it: code that the class cannot see may add values of any type that a call adds, and
+            // then a union, or a join of different types, would give that code false errors. A
+            // dict literal's per-key types count as a union, since a read with a key that is not
+            // a literal finds the union of the values. A variable that is not solved becomes
             // `Any` when it is pinned.
             let vars = value_ty.collect_maybe_placeholder_vars();
             if !calls.is_empty() && vars.iter().any(|var| self.solver().var_is_partial(*var)) {
-                let mut solutions = vec![Vec::new(); vars.len()];
-                for call in calls {
+                let mut solutions: Vec<Option<Type>> = vec![None; vars.len()];
+                let mut agree = true;
+                'calls: for call in calls {
                     let Expr::Attribute(method) = &*call.func else {
                         unreachable!("only calls of a method on the attribute are recorded")
                     };
@@ -3631,24 +3636,35 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             None,
                         )
                     });
-                    for (solutions, var) in solutions
+                    for (solution, var) in solutions
                         .iter_mut()
                         .zip(fresh.collect_maybe_placeholder_vars())
                     {
-                        let mut solution = var.to_type(self.heap);
-                        self.expand_mut(&mut solution);
-                        if !self.solver().is_partial(&solution) {
-                            solutions.push(solution);
+                        let mut ty = var.to_type(self.heap);
+                        self.expand_mut(&mut ty);
+                        if self.solver().is_partial(&ty) {
+                            continue;
+                        }
+                        let ty = ty.promote(self.stdlib);
+                        if ty.any(|ty| matches!(ty, Type::Union(_) | Type::AnonymousTypedDict(_)))
+                            || solution.as_ref().is_some_and(|solution| *solution != ty)
+                        {
+                            agree = false;
+                            break 'calls;
+                        }
+                        *solution = Some(ty);
+                    }
+                }
+                if agree {
+                    for (var, solution) in vars.into_iter().zip(solutions) {
+                        if let Some(solution) = solution
+                            && self.solver().var_is_partial(var)
+                        {
+                            self.solver().widen_first_use_answer(var, solution);
                         }
                     }
+                    self.expand_mut(&mut value_ty);
                 }
-                for (var, solutions) in vars.into_iter().zip(solutions) {
-                    if self.solver().var_is_partial(var) && !solutions.is_empty() {
-                        self.solver()
-                            .widen_first_use_answer(var, self.unions(solutions));
-                    }
-                }
-                self.expand_mut(&mut value_ty);
             }
             // Promote each assigned value before unioning them, rather than promoting
             // the finished union. Promoting first means a literal can never be absorbed
