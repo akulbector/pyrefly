@@ -9,11 +9,11 @@ upstream commit `9a18e5519` plus the commits listed here. Every feature has its 
 | Work item | Tests | What it does |
 |---|---|---|
 | 2. Enum narrowing | `enum_narrow.rs` | `in`/`not in` with members; `StrEnum` and `IntEnum` compared with raw values; `.value` and `.name` comparisons; `C(1)` gives the member. |
-| 2. Destructured discriminants | `destructured_narrow.rs` | After `kind, payload = p`, a test on `kind` narrows `payload`, and the reverse. |
+| 2. Destructured discriminants | `destructured_narrow.rs` | After `kind, payload = p`, a test on `kind` narrows `payload`, and the reverse. After `kind, (x, y) = p`, a test on `kind` narrows `x` and `y`. |
 | 2. `in`, `callable`, `hasattr` | `membership_narrow.rs` | `"k" in v` on TypedDict unions; `callable(x)` no longer gives `Never`; options `typed-dict-key-narrowing` and `strict-hasattr-narrowing`. |
 | 2. `typeof` | `type_of.rs` | `typeof[x]` from the bundled `typing_plus` module. |
-| 3. Facts relating several names | `relational_narrow.rs` | The `a and b` example in INTENT.md reveals `Literal[False]`. Works through `or`, `assert`, early returns, `elif` and `while`. |
-| 4. Correlated values | `correlated_values.rs` | Names assigned together in branches keep their combinations. Narrowing one narrows the others, and operations on them are checked once per combination (at most 4). |
+| 3. Facts relating several names | `relational_narrow.rs` | The `a and b` example in INTENT.md reveals `Literal[False]`. Works through `or`, `assert`, early returns, `elif` and `while`, and for `isinstance` tests as well as value tests. |
+| 4. Correlated values | `correlated_values.rs` | Names assigned together in branches keep their combinations. Narrowing one narrows the others, and operations on them are checked once per combination (at most 4). After `y = None if x is None else str(x)`, a test of `y` narrows `x`; this works when a branch of the conditional expression is a literal. |
 | 5. Literal preservation | `literal.rs` | `def f[T: Const](x: T)` keeps literal types. `StrEnum`/`IntEnum` members are assignable to their literal values (option `enum-member-literal-compat`). |
 | 5. Per-key dict types | `dict_shapes.rs` | Dict literals keep per-key types after `append`, in list literals, and when joined at a merge. |
 | 5. `Union[*Ts]` | `union_unpack.rs` | `Union[*Ts]` and `Union[*tuple[...]]`. |
@@ -24,7 +24,7 @@ upstream commit `9a18e5519` plus the commits listed here. Every feature has its 
 | Defaults | `auto_config.md` | With no config file, inference uses the `default` preset. Errors are no more severe than under `default`. |
 
 Item 1 is [inference-probes/](inference-probes/README.md): 68 probes scored for the fork, upstream,
-pyright and TypeScript. The fork passes 62, upstream 33, pyright 38, and TypeScript 33 of the 60 it
+pyright and TypeScript. The fork passes 65, upstream 33, pyright 38, and TypeScript 33 of the 60 it
 has counterparts for ([results](inference-probes/RESULTS.md)). The probes were written after the
 features, by the same process that built them, so they cover what the fork does well more than what
 pyright or TypeScript do well. The real-project evaluations below are the better test.
@@ -53,9 +53,10 @@ upstream costs with `--preset default`.
 - A misspelled dict key is reported only for local dicts that are never passed on, changed or
   captured. Elsewhere, a key that no literal names reads as `Any`.
 - `typing_plus` exists only for the type checker. Code must import it under `TYPE_CHECKING`.
-- Nested unpacking (`kind, (x, y) = p`) and names unpacked before a loop do not narrow.
+- Names unpacked before a loop do not narrow. After `kind, (x, y) = p`, a test on `x` or `y` does not
+  narrow `kind`, because a narrow of `p[1][1]` narrows `p[1]` but not `p`.
 - Correlated values are not used for call argument lists.
 - Call-site inference does not cross modules. ROUGH-EDGES.md explains why it would break incremental
   checking.
 - In the language server, rechecking youtube-dl after an edit takes 1.5 times as long as upstream.
-- Six probes still fail: see [inference-probes/RESULTS.md](inference-probes/RESULTS.md).
+- Three probes still fail: see [inference-probes/RESULTS.md](inference-probes/RESULTS.md).
