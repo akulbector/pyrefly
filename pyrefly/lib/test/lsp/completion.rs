@@ -4762,6 +4762,7 @@ Completion Results:
 - (Module) types: types
 - (Module) typing: typing
 - (Module) typing_extensions: typing_extensions
+- (Module) typing_plus: typing_plus
 "#
         .trim(),
         report.trim(),
