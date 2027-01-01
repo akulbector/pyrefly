@@ -2025,6 +2025,19 @@ struct FlagAssumption {
     range: TextRange,
 }
 
+/// The methods of the builtin containers that add their arguments' values to the container. The
+/// arguments of other methods, such as the default of `dict.pop`, need not be elements.
+const ELEMENT_ADDING_METHODS: [&str; 8] = [
+    "add",
+    "append",
+    "appendleft",
+    "extend",
+    "extendleft",
+    "insert",
+    "setdefault",
+    "update",
+];
+
 /// The most names for which a loop tracks the writes in it (see `Loop::flag_names`), which bounds
 /// the cost of each write.
 const MAX_LOOP_FLAG_NAMES: usize = 8;
@@ -4805,12 +4818,13 @@ impl Scopes {
         true
     }
 
-    /// Record a call of a method on an attribute of a method's receiver, such as
-    /// `self.items.append(v)`, on the method's class, for the attribute's type. A call whose
+    /// Record a call of a method that adds elements to an attribute of a method's receiver, such
+    /// as `self.items.append(v)`, on the method's class, for the attribute's type. A call whose
     /// arguments read the attribute is left out: its arguments' types depend on the type that
     /// it would give the attribute.
     pub(crate) fn record_self_attr_call(&mut self, call: &ExprCall) {
         if let Expr::Attribute(method) = &*call.func
+            && ELEMENT_ADDING_METHODS.contains(&method.attr.id.as_str())
             && let Expr::Attribute(attr) = &*method.value
             && let Expr::Name(receiver) = &*attr.value
             && !call
