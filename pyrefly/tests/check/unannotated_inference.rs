@@ -75,6 +75,25 @@ assert_type(Bag().unused, list[Any])
 "#,
 );
 
+// `pop`, `get` and `remove` read a container, so their arguments are not its elements.
+testcase!(
+    test_attribute_empty_container_from_reading_calls,
+    r#"
+from typing import Any, assert_type
+class Graph:
+    def __init__(self):
+        self.nodes = {}
+        self.order = []
+    def remove(self, key: str):
+        self.nodes.pop(key, None)
+        self.order.remove(key)
+    def find(self, key: str):
+        return self.nodes.get(key, None)
+assert_type(Graph().nodes, dict[Any, Any])
+assert_type(Graph().order, list[Any])
+"#,
+);
+
 testcase!(
     test_attribute_empty_container_from_several_calls,
     r#"
