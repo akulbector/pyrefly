@@ -13,11 +13,11 @@ upstream commit `9a18e5519` plus the commits listed here. Every feature has its 
 | 2. `in`, `callable`, `hasattr` | `membership_narrow.rs` | `"k" in v` on TypedDict unions; `callable(x)` no longer gives `Never`; options `typed-dict-key-narrowing` and `strict-hasattr-narrowing`. |
 | 2. `typeof` | `type_of.rs` | `typeof[x]` from the bundled `typing_plus` module. |
 | 3. Facts relating several names | `relational_narrow.rs` | The `a and b` example in INTENT.md reveals `Literal[False]`. Works through `or`, `assert`, early returns, `elif` and `while`, and for `isinstance` tests as well as value tests. |
-| 4. Correlated values | `correlated_values.rs` | Names assigned together in branches keep their combinations. Narrowing one narrows the others, and operations on them are checked once per combination (at most 4). After `y = None if x is None else str(x)`, a test of `y` narrows `x`; this works when a branch of the conditional expression is a literal. The values that names get at a loop's `break`s are correlated after the loop. |
+| 4. Correlated values | `correlated_values.rs` | Names assigned together in branches keep their combinations. Narrowing one narrows the others, and operations on them are checked once per combination (at most 4). After `y = None if x is None else str(x)`, a test of `y` narrows `x`; this works when a branch of the conditional expression is a literal. The values that names get at the `break`s of a loop that no other loop encloses are correlated after the loop. |
 | 5. Literal preservation | `literal.rs` | `def f[T: Const](x: T)` keeps literal types. `StrEnum`/`IntEnum` members are assignable to their literal values (option `enum-member-literal-compat`). |
 | 5. Per-key dict types | `dict_shapes.rs` | Dict literals keep per-key types after `append`, in list literals, and when joined at a merge. |
 | 5. `Union[*Ts]` | `union_unpack.rs` | `Union[*Ts]` and `Union[*tuple[...]]`. |
-| 6. Unannotated code | `unannotated_inference.rs` | Return types of calls to unannotated functions are inferred from the arguments. Attribute types join assignments from every method. An attribute set to an empty container gets its element types from calls such as `append` on it in the class's methods. |
+| 6. Unannotated code | `unannotated_inference.rs` | Return types of calls to unannotated functions are inferred from the arguments. Attribute types join assignments from every method. An attribute set to an empty container gets its element type from calls such as `append` on it in the class's methods, if every call adds values of the same type, with no union in it. |
 | 6. Fewer false errors | `dict_shapes.rs`, `class_overrides.rs`, `unannotated_inference.rs`, `flow_branching.rs` | Later dict literals and `update()` add keys; later appends to an empty list add element types; class-level values are defaults that methods can widen; overrides of `pass`-only base methods may return anything; direct recursion is inferred; a name that a loop sets where it clears a flag counts as set wherever the flag is clear. |
 | Language server | `pyrefly/lib/test/lsp/inlay_hint.rs` | Hover, completion and go-to-definition show the fork's types. Inlay hints never insert a per-key dict type or `HasAttr`. See [LSP-EVAL.md](LSP-EVAL.md). |
 | Check time | `relational_narrow.rs`, `correlated_values.rs` | Generated worst-case files check at most 1.33 times as long as upstream, down from almost 3 times. See [ROUGH-EDGES.md](ROUGH-EDGES.md). |
@@ -59,8 +59,7 @@ upstream costs with `--preset default`.
 - Call-site inference does not cross modules. ROUGH-EDGES.md explains why it would break incremental
   checking.
 - In the language server, rechecking youtube-dl after an edit takes 1.5 times as long as upstream.
-- Code outside a class that gives an attribute's container elements of another type gets errors,
-  as it does for attribute assignments. Django's tests assign lists of tuples to
-  `EmailMessage.attachments`, whose methods append `EmailAttachment` and `MIMEBase` values.
-- A class whose methods make many calls such as `append` on its attributes checks up to 1.8 times as
+- Code outside a class that adds elements of another type to an attribute's container gets errors,
+  as it does for attribute assignments.
+- A class whose methods make many calls such as `append` on its attributes checks up to 1.5 times as
   long, because each call is checked twice.
