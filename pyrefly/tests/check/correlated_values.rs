@@ -475,6 +475,26 @@ def f(items: list[int]):
 "#,
 );
 
+// The breaks of a loop inside another loop are not correlated, since every pass of the outer loop
+// would solve the correlation again.
+testcase!(
+    test_correlated_nested_loop_break,
+    r#"
+from typing import assert_type
+def f(rows: list[list[int]]):
+    for row in rows:
+        found = False
+        hit = None
+        for item in row:
+            if item > 0:
+                found = True
+                hit = item
+                break
+        if found:
+            assert_type(hit, int | None)
+"#,
+);
+
 testcase!(
     test_correlated_loop_head_values,
     r#"
