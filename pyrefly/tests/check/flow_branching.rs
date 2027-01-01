@@ -1182,6 +1182,80 @@ def before_while(a: bool, b: bool):
 "#,
 );
 
+// A name that a loop leaves unset only while a flag keeps the value it entered the loop with is set
+// wherever a test of the flag fails for that value. The reads with an expected error can fail: the
+// loop writes the flag where the name may be unset, a nested function writes the flag, or the
+// flag's value entering the loop may pass the test.
+testcase!(
+    bug = "A flag cleared where a loop sets a name does not guard the name on later passes",
+    test_guarded_initialization_loop_flag,
+    r#"
+def cleared(xs: list[int]):
+    first = True
+    for x in xs:
+        if first:
+            prev = x
+            first = False
+        else:
+            print(prev + x)  # E: `prev` may be uninitialized
+
+def cleared_while(xs: list[int]):
+    first = True
+    i = 0
+    while i < len(xs):
+        if not first:
+            print(prev)  # E: `prev` may be uninitialized
+        prev = xs[i]
+        first = False
+        i += 1
+
+def set_late(xs: list[int]):
+    first = True
+    for x in xs:
+        if not first:
+            print(prev + x)  # E: `prev` may be uninitialized
+        else:
+            first = False
+        if x > 0:
+            prev = x
+
+def cleared_before_continue(xs: list[int], skip: bool):
+    first = True
+    for x in xs:
+        if skip:
+            first = False
+            continue
+        if not first:
+            print(prev)  # E: `prev` may be uninitialized
+        prev = x
+
+def unknown_flag(xs: list[int], first: bool):
+    for x in xs:
+        if not first:
+            print(prev)  # E: `prev` may be uninitialized
+        prev = x
+        first = False
+
+def flag_in_header(xs: list[bool]):
+    first = True
+    for first in xs:
+        if not first:
+            print(prev)  # E: `prev` may be uninitialized
+        prev = 1
+
+def cleared_elsewhere(xs: list[int]):
+    first = True
+    def clear():
+        nonlocal first
+        first = False
+    for x in xs:
+        clear()
+        if not first:
+            print(prev)  # E: `prev` may be uninitialized
+        prev = x
+"#,
+);
+
 testcase!(
     test_guarded_initialization_exception_boundaries,
     r#"
