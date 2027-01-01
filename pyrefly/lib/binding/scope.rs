@@ -9520,10 +9520,12 @@ impl<'a> BindingsBuilder<'a> {
         // only different narrows. The paths into a loop's head hold values that later passes
         // change, and a path that stands for several states has no single value for a name. The
         // merge of a loop's `break`s is after every pass: the path that falls off the loop holds
-        // the head's values, which join every pass's.
+        // the head's values, which join every pass's. It is correlated only if no loop of the
+        // scope encloses the loop, whose passes would then solve the correlation again and again.
         let mut correlated = (!merge_style.is_loop()
             && (2..=MAX_CORRELATED_PATHS).contains(&n_flows)
-            && paths.iter().all(|path| path.more.is_empty()))
+            && paths.iter().all(|path| path.more.is_empty())
+            && (closing.is_none() || self.scopes.current().loops.is_empty()))
         .then(Vec::new);
         for (i, id) in candidates.into_iter().enumerate() {
             let entries = &mut table[i * n_flows..(i + 1) * n_flows];
