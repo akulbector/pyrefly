@@ -102,11 +102,38 @@ class Bag:
     def __init__(self):
         self.items = []
         self.items.append(0)
-    def add_name(self, name: str):
-        self.items.append(name)
-    def add_bytes(self, b: bytes):
-        self.items.insert(0, b)
-assert_type(Bag().items, list[int | str | bytes])
+    def add(self, n: int):
+        self.items.append(n)
+    def add_first(self, n: int):
+        self.items.insert(0, n)
+assert_type(Bag().items, list[int])
+"#,
+);
+
+// Correct code that the class cannot see, such as code in another module, may add values of any of
+// the types that the calls add. So calls that add values of different types, or of a union type,
+// give the container no element type.
+testcase!(
+    test_attribute_empty_container_from_calls_of_different_types,
+    r#"
+from typing import Any, assert_type
+class Bag:
+    def __init__(self):
+        self.mixed = []
+        self.optional = []
+        self.pairs = []
+        self.records = []
+    def add(self, n: int, s: str, o: str | None):
+        self.mixed.append(n)
+        self.mixed.append(s)
+        self.optional.append(o)
+        self.pairs.append((n,))
+        self.pairs.append((n, s))
+        self.records.append({"n": n, "s": s})
+assert_type(Bag().mixed, list[Any])
+assert_type(Bag().optional, list[Any])
+assert_type(Bag().pairs, list[Any])
+assert_type(Bag().records, list[Any])
 "#,
 );
 
